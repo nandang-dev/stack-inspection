@@ -133,6 +133,17 @@ internal sealed class StubEmbedder(Func<BoundingBox, float[]> vector) : ICartonE
 }
 
 /// <summary>Label locator dengan kotak label tetap per kardus (dicocokkan dari kotak kardus).</summary>
+internal sealed class StubSackDetector(IReadOnlyList<CartonBox> sacks) : ISackDetector
+{
+    public int Calls { get; private set; }
+
+    public Task<IReadOnlyList<CartonBox>> DetectAsync(VisionImage image, CancellationToken cancellationToken)
+    {
+        Calls++;
+        return Task.FromResult(sacks);
+    }
+}
+
 internal sealed class StubLocator(Dictionary<BoundingBox, BoundingBox> labels) : ILabelLocator
 {
     public int Calls { get; private set; }
@@ -201,7 +212,8 @@ internal static class Build
         double majorityMaxConfidence = 1.0,
         ILabelLocator? locator = null,
         ITextLineRecognizer? recognizer = null,
-        bool paddleOcrFallback = true)
+        bool paddleOcrFallback = true,
+        ISackDetector? sackDetector = null)
     {
         // gate fast reject dimatikan secara default supaya grid kecil di test lain tidak tertolak
         IOptions<PhotoOptions> photo = Options.Create(new PhotoOptions
@@ -218,6 +230,7 @@ internal static class Build
         return new CollectSkuHandler(
             decoder,
             detector,
+            sackDetector ?? new StubSackDetector([]),
             new StubCatalog(),
             reader,
             embedder ?? new StubEmbedder(_ => []),
@@ -234,6 +247,7 @@ internal static class Build
                 OcrFullCartonFallback = ocrFullCartonFallback,
                 OcrRetryScans = [.. ocrRetryScans ?? []],
                 MajorityMaxConfidence = majorityMaxConfidence,
+                SackModel = sackDetector is null ? string.Empty : "sack-v2",
             }),
             Options.Create(new FrontLayerOptions()),
             Options.Create(new UploadOptions { MaxFileSizeMb = maxFileMb }),

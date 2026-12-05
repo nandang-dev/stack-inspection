@@ -36,6 +36,7 @@ public static class DependencyInjection
         services.AddSingleton<FakeCartonEmbedder>();
         services.AddSingleton<FakeLabelLocator>();
         services.AddSingleton<FakeTextLineRecognizer>();
+        services.AddSingleton<FakeSackDetector>();
 
         services.AddSingleton<OpenCvImageDecoder>();
         services.AddSingleton<OnnxCartonDetector>();
@@ -45,6 +46,7 @@ public static class DependencyInjection
         services.AddSingleton<OnnxCartonEmbedder>();
         services.AddSingleton<OnnxLabelLocator>();
         services.AddSingleton<OnnxTextLineRecognizer>();
+        services.AddSingleton<OnnxSackDetector>();
 
         services.AddSingleton<IModelCatalog>(sp => UseFake(sp)
             ? sp.GetRequiredService<FakeModelCatalog>()
@@ -74,6 +76,9 @@ public static class DependencyInjection
         services.AddSingleton<ITextLineRecognizer>(sp => UseFake(sp)
             ? sp.GetRequiredService<FakeTextLineRecognizer>()
             : sp.GetRequiredService<OnnxTextLineRecognizer>());
+        services.AddSingleton<ISackDetector>(sp => UseFake(sp)
+            ? sp.GetRequiredService<FakeSackDetector>()
+            : sp.GetRequiredService<OnnxSackDetector>());
         return services;
     }
 

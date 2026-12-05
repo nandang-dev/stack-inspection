@@ -37,7 +37,9 @@ public sealed class AnalyzeStackHandler
             MaxPossibleScore = score.MaxPossibleScore,
             PercentageScore = score.PercentageScore,
             Violations = violations,
+            // blok karung tidak punya SKU: tidak masuk ringkasan SKU, tetap muncul di stacks
             SkuSummary = [.. cells
+                .Where(StackEvaluationContext.IsCarton)
                 .GroupBy(c => c.Sku, StringComparer.Ordinal)
                 .Select(g =>
                 {
@@ -226,6 +228,11 @@ public sealed class AnalyzeStackHandler
                 continue;
             }
 
+            if (!Enum.IsDefined(c.ObjectType))
+            {
+                AddError(errors, $"collectResult.cells[{i}]", $"objectType sel id {id} harus Box atau Sack.");
+            }
+
             if (!cartons.TryGetValue(id, out (CellDto First, int Row, int Column) carton))
             {
                 cartons[id] = (c, c.Row, c.Column);
@@ -252,7 +259,8 @@ public sealed class AnalyzeStackHandler
 
             BoundingBox box = new(c.BoundingBox.X1, c.BoundingBox.Y1, c.BoundingBox.X2, c.BoundingBox.Y2);
             cells.Add(new DetectedCell(
-                row, column, c.Level, c.Sku, c.OcrText, c.OcrConfidence, c.DetectionConfidence, c.ReadStatus, box, id, [.. c.RestsOn!]));
+                row, column, c.Level, c.Sku, c.OcrText, c.OcrConfidence, c.DetectionConfidence, c.ReadStatus, box, id, [.. c.RestsOn!],
+                c.ObjectType));
         }
 
         return cells;
@@ -272,6 +280,7 @@ public sealed class AnalyzeStackHandler
     private static StackSummaryCartonDto ToStackCarton(DetectedCell cell, IEnumerable<string> violations) => new()
     {
         Id = cell.Id,
+        ObjectType = cell.ObjectType,
         Row = cell.Row,
         Column = cell.Column,
         Level = cell.Level,
@@ -310,6 +319,7 @@ public sealed class AnalyzeStackHandler
 
     private static bool SameCarton(CellDto a, CellDto b) =>
         a.Level == b.Level
+        && a.ObjectType == b.ObjectType
         && string.Equals(a.Sku, b.Sku, StringComparison.Ordinal)
         && a.ReadStatus == b.ReadStatus
         && a.RestsOn!.Order().SequenceEqual(b.RestsOn!.Order());

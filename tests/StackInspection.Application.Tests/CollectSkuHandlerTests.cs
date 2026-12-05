@@ -622,6 +622,82 @@ public class CollectSkuHandlerTests
         Assert.Equal((PhotoRejectReasons.FastRejected, 0), (error.Reason, reader.Calls));
     }
 
+    /// <summary>Dua kardus di lantai dan satu blok karung lebar di atas keduanya.</summary>
+    private static (CartonBox Left, CartonBox Right, CartonBox Sack, Dictionary<BoundingBox, (string?, string?)> Texts) SackOnCartons()
+    {
+        CartonBox left = Build.Carton(300, 1000);
+        CartonBox right = Build.Carton(710, 1000);
+        CartonBox sack = Build.Carton(300, 690, w: 810);
+        return (left, right, sack, new() { [left.Box] = ("68140913", null), [right.Box] = ("68140913", null) });
+    }
+
+    [Fact]
+    public async Task SackBlock_IsCellWithoutSku_AndRestsOnCartons()
+    {
+        (CartonBox left, CartonBox right, CartonBox sack, Dictionary<BoundingBox, (string?, string?)> texts) = SackOnCartons();
+        StubReader reader = new(texts);
+        StubSackDetector sacks = new([sack]);
+        CollectSkuHandler handler = Build.Handler(
+            new StubDecoder(3000, 4000), new StubDetector([left, right]), reader, sackDetector: sacks);
+
+        CollectSkuResponse result = await handler.HandleAsync(new CollectSkuCommand(Build.Jpeg, []), None);
+
+        // blok karung lebar menempati dua sel dengan id yang sama
+        List<CellDto> sackCells = [.. result.Cells.Where(c => c.ObjectType == ObjectType.Sack)];
+        Assert.Equal(2, sackCells.Count);
+        CellDto cell = sackCells[0];
+        Assert.Equal((string.Empty, (string?)null, 0.0, ReadStatus.NotApplicable, 1), (cell.Sku, cell.OcrText, cell.OcrConfidence, cell.ReadStatus, cell.Level));
+        int[] cartonIds = [.. result.Cells.Where(c => c.ObjectType == ObjectType.Box).Select(c => c.Id!.Value).Distinct().Order()];
+        Assert.Equal(cartonIds, cell.RestsOn);
+        Assert.Equal((300, 690, 1110, 990), (cell.BoundingBox.X1, cell.BoundingBox.Y1, cell.BoundingBox.X2, cell.BoundingBox.Y2));
+        // karung ada di tumpukan, tapi tidak dihitung sebagai SKU dan tidak dibaca OCR
+        Assert.All(result.Stacks, s => Assert.Equal(ObjectType.Sack, s.Cartons[^1].ObjectType));
+        Assert.Equal(("68140913", 2), (result.DistinctSkus.Single().Sku, result.DistinctSkus.Single().Count));
+        Assert.Equal(1, sacks.Calls);
+        Assert.DoesNotContain(CollectWarnings.IrregularGrid, result.Warnings);
+    }
+
+    [Fact]
+    public async Task CartonDetectedInsideSack_IsDropped()
+    {
+        (CartonBox left, CartonBox right, CartonBox sack, Dictionary<BoundingBox, (string?, string?)> texts) = SackOnCartons();
+        CartonBox ghost = Build.Carton(400, 700, w: 250, h: 250); // motif karung terbaca sebagai kardus
+        texts[ghost.Box] = ("68140913", null);
+        CollectSkuHandler handler = Build.Handler(
+            new StubDecoder(3000, 4000), new StubDetector([left, right, ghost]), new StubReader(texts), sackDetector: new StubSackDetector([sack]));
+
+        CollectSkuResponse result = await handler.HandleAsync(new CollectSkuCommand(Build.Jpeg, []), None);
+
+        Assert.Equal(3, result.Cells.Select(c => c.Id).Distinct().Count());
+        Assert.Equal(2, result.DistinctSkus.Single().Count);
+    }
+
+    [Fact]
+    public async Task SackBlocks_CountTowardDetectionGate()
+    {
+        // 2 kardus saja tertolak (minimal 3 objek); dengan 1 blok karung lolos
+        (CartonBox left, CartonBox right, CartonBox sack, Dictionary<BoundingBox, (string?, string?)> texts) = SackOnCartons();
+        CollectSkuHandler handler = Build.Handler(
+            new StubDecoder(3000, 4000), new StubDetector([left, right]), new StubReader(texts), minCartonCount: 3,
+            sackDetector: new StubSackDetector([sack]));
+
+        CollectSkuResponse result = await handler.HandleAsync(new CollectSkuCommand(Build.Jpeg, []), None);
+
+        Assert.Contains(result.Cells, c => c.ObjectType == ObjectType.Sack);
+    }
+
+    [Fact]
+    public async Task WithoutSackModel_AllCellsAreBoxes()
+    {
+        (List<CartonBox> cartons, Dictionary<BoundingBox, (string?, string?)> texts) = Grid(2, 2, "68140913");
+        CollectSkuHandler handler = Build.Handler(new StubDecoder(3000, 4000), new StubDetector(cartons), new StubReader(texts));
+
+        CollectSkuResponse result = await handler.HandleAsync(new CollectSkuCommand(Build.Jpeg, []), None);
+
+        Assert.All(result.Cells, c => Assert.Equal(ObjectType.Box, c.ObjectType));
+        Assert.Equal(0, result.Timings.SackDetectMs);
+    }
+
     [Fact]
     public async Task DenseLoad_PassesDetectionGate()
     {
