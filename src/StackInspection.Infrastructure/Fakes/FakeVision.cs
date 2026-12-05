@@ -37,6 +37,9 @@ public sealed class FakeVisionFixture
 
     public IReadOnlyList<FakeCarton> Cartons { get; init; } = [];
 
+    /// <summary>Blok karung (hanya kotak dan confidence yang dipakai).</summary>
+    public IReadOnlyList<FakeCarton> Sacks { get; init; } = [];
+
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
     public static FakeVisionFixture Load(string path)
@@ -83,6 +86,15 @@ public sealed class FakeCartonDetector(FakeVisionFixtureProvider provider) : ICa
 {
     public Task<IReadOnlyList<CartonBox>> DetectAsync(VisionImage image, DetectionModel model, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<CartonBox>>([.. provider.Fixture.Cartons.Select(c => new CartonBox(c.ToBox(), c.Confidence))]);
+}
+
+/// <summary>Mengembalikan blok karung dari fixture jika <c>Vision:SackModel</c> diatur, selain itu kosong.</summary>
+public sealed class FakeSackDetector(FakeVisionFixtureProvider provider, IOptions<VisionOptions> options) : ISackDetector
+{
+    public Task<IReadOnlyList<CartonBox>> DetectAsync(VisionImage image, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<CartonBox>>(string.IsNullOrWhiteSpace(options.Value.SackModel)
+            ? []
+            : [.. provider.Fixture.Sacks.Select(s => new CartonBox(s.ToBox(), s.Confidence))]);
 }
 
 /// <summary>

@@ -3,7 +3,17 @@
  * src/StackInspection.Application/Contracts). Nama field camelCase, enum sebagai union string.
  */
 
-export type ReadStatus = 'Matched' | 'Corrected' | 'Unknown' | 'LabelNotVisible' | 'InferredByAppearance';
+export type ReadStatus =
+  | 'Matched'
+  | 'Corrected'
+  | 'Unknown'
+  | 'LabelNotVisible'
+  | 'InferredByAppearance'
+  /** Blok karung: tidak punya label SKU. */
+  | 'NotApplicable';
+
+/** 'Box' = kardus, 'Sack' = satu blok karung yang menyambung (bukan per karung). */
+export type ObjectType = 'Box' | 'Sack';
 
 export type SkuClass = 'A' | 'B' | 'C';
 
@@ -50,6 +60,11 @@ export interface BoundingBoxDto {
  * beberapa kali dengan isi dan `id` yang sama → UI menggabungkan sel ber-id sama menjadi satu kotak.
  */
 export interface CellDto {
+  /**
+   * Jenis objek. 'Sack' = blok karung: sku kosong, readStatus 'NotApplicable', tidak dinilai Analyze, tetapi ikut
+   * restsOn/level/stacks. Dimensi di foto = boundingBox (px). Hasil versi lama tanpa field ini = 'Box'.
+   */
+  objectType: ObjectType;
   /** ID kardus (0..N-1, urut dari kiri-atas). Entri dengan id sama = kardus yang sama. */
   id: number;
   /** Baris grid tampilan, 0 = paling atas. */
@@ -60,7 +75,7 @@ export interface CellDto {
   level: number;
   /** id kardus yang langsung ditumpu (kosong = di lantai; > 1 = kardus menjembatani beberapa tumpukan). */
   restsOn: number[];
-  /** Kode SKU 8 digit, atau 'UNKNOWN' / 'LABEL_NOT_VISIBLE'. */
+  /** Kode SKU 8 digit, atau 'UNKNOWN' / 'LABEL_NOT_VISIBLE'; '' untuk blok karung. */
   sku: string;
   ocrText: string | null;
   /**
@@ -148,6 +163,8 @@ export interface CollectSkuTimingsDto {
   inspectMs: number;
   /** Deteksi kardus + filter kotak bersarang, gate hasil deteksi, filter lapisan depan. */
   detectMs: number;
+  /** Deteksi blok karung (0 jika model karung tidak aktif). Sudah termasuk di dalam detectMs. */
+  sackDetectMs: number;
   /** Label locator: mencari kotak label SKU di setiap kardus (0 jika nonaktif). */
   labelLocateMs: number;
   /** OCR kotak label + area label tetap (+ tahap 2 jika aktif), termasuk menunggu giliran OCR request lain. */

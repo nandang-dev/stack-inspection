@@ -70,6 +70,15 @@ public interface ICartonDetector
     Task<IReadOnlyList<CartonBox>> DetectAsync(VisionImage image, DetectionModel model, CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// Mendeteksi blok karung (satu kotak = satu blok karung yang menyambung) dengan model <c>Vision:SackModel</c>.
+/// Mengembalikan daftar kosong jika model tidak diatur.
+/// </summary>
+public interface ISackDetector
+{
+    Task<IReadOnlyList<CartonBox>> DetectAsync(VisionImage image, CancellationToken cancellationToken);
+}
+
 /// <summary>Satu potongan teks hasil OCR. <paramref name="Box"/> = posisi teks di foto (null jika tidak diketahui).</summary>
 public sealed record OcrText(string Text, double Confidence, BoundingBox? Box = null);
 

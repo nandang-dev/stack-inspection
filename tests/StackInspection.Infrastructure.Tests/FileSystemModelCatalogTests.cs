@@ -78,6 +78,21 @@ public sealed class FileSystemModelCatalogTests : IDisposable
     }
 
     [Fact]
+    public void SackModel_IsNotListedAsCartonDetector_ButCanBeReadDirectly()
+    {
+        AddModel("carton-v1", """{"name":"carton-v1"}""");
+        AddModel("sack-v2", """{"name":"sack-v2","inputSize":640,"recommendedThresholds":{"confidence":0.4,"iou":0.6}}""");
+        VisionOptions vision = new() { ModelsDirectory = _root, DefaultModel = "carton-v1", InputSize = 960, SackModel = "sack-v2" };
+
+        DetectionModel listed = Assert.Single(new FileSystemModelCatalog(Options.Create(vision)).List());
+        DetectionModel? sack = FileSystemModelCatalog.ReadModel(Path.Combine(_root, "sack-v2"), vision);
+
+        Assert.Equal("carton-v1", listed.Name);
+        Assert.Equal(("sack-v2", 640), (sack?.Name, sack?.InputSize));
+        Assert.Null(FileSystemModelCatalog.ReadModel(Path.Combine(_root, "tidak-ada"), vision));
+    }
+
+    [Fact]
     public void ModelWithoutCard_UsesDefaults_AndFolderWithoutOnnxIsIgnored()
     {
         AddModel("carton-v2", card: null);

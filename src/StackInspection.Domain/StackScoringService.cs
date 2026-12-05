@@ -32,9 +32,9 @@ public sealed class StackScoringService
             .ThenBy(v => v.Cell.Column)
             .ThenBy(v => v.Type)];
 
-        // Satu kardus dengan beberapa pelanggaran tetap dikurangi satu kali.
+        // Satu kardus dengan beberapa pelanggaran tetap dikurangi satu kali. Blok karung tidak ikut dinilai.
         int violatingCells = violations.Select(v => v.Cell.Id).Distinct().Count();
-        int max = cells.Count;
+        int max = cells.Count(StackEvaluationContext.IsCarton);
         int total = max - violatingCells;
         double percentage = max == 0 ? 0 : Math.Round(total * 100.0 / max, 2, MidpointRounding.AwayFromZero);
         return new StackScore(total, max, percentage, violations);
