@@ -11,8 +11,17 @@ API untuk menilai kualitas tumpukan kardus di truk/kontainer dari sebuah foto (b
    `MAX_STACK_EXCEEDED`, `CLASS_POSITION_INVALID`) dan skor.
 4. `POST /api/v1/stack-inspections/preview` — Collect SKU + Analyze sekaligus, hasilnya **halaman HTML** simulasi
    render susunan dus (grid seperti UI, posisi dus di foto + garis tumpuan, skor, pelanggaran, jalur tumpukan).
-   Form sama dengan Collect SKU ditambah `masterSkus` (JSON array, opsional; kosong = tanpa skor). Untuk QA/demo;
-   error tetap JSON (400/422).
+   Form sama dengan Collect SKU ditambah `masterSkus` (JSON array, opsional; kosong = tanpa skor) dan `includePhoto`
+   (default `true`: foto asli jadi latar panel **Posisi di foto**, dengan tombol sembunyikan foto dan slider
+   transparansi kotak). Untuk QA/demo; error tetap JSON (400/422).
+5. `POST /api/v1/stack-inspections/preview-from-result` (body JSON = response Collect SKU / output LLM, tanpa foto) dan
+   `POST /api/v1/stack-inspections/preview-from-result-with-photo` (multipart: `collectResult` JSON string + `image`,
+   opsional `masterSkus`/`inputTokens`/`outputTokens`; ukuran foto setelah orientasi EXIF harus sama dengan
+   `imageWidth` x `imageHeight`).
+
+Foto di halaman Preview diputar sesuai EXIF (sama seperti deteksi), diperkecil ke `Preview:PhotoMaxSide` (1600 px)
+dan disimpan sebagai JPEG `Preview:PhotoJpegQuality` (80) di dalam file HTML (±200–400 KB): file tetap mandiri,
+tetapi siapa pun yang menerima file preview juga melihat fotonya.
 
 Swagger UI: `/swagger` (aktif jika `Swagger:Enabled = true`). Health check: `/health`.
 

@@ -22,7 +22,14 @@ public static class StackLayoutHtmlRenderer
     /// Membuat halaman HTML; <paramref name="analyze"/> <c>null</c> = tanpa skor dan pelanggaran,
     /// <paramref name="tokenUsage"/> <c>null</c> = tanpa ringkasan token LLM.
     /// </summary>
-    public static string Render(CollectSkuResponse collect, AnalyzeStackResponse? analyze, TokenUsageDto? tokenUsage = null)
+    /// <param name="collect">Response Collect SKU.</param>
+    /// <param name="analyze">Hasil Analyze, atau null jika masterSkus tidak diisi.</param>
+    /// <param name="tokenUsage">Pemakaian token LLM (Preview dari hasil), atau null.</param>
+    /// <param name="photoDataUri">
+    /// Foto asli (data URI, sudah diputar sesuai EXIF; boleh diperkecil) sebagai latar panel posisi di foto, atau null.
+    /// </param>
+    public static string Render(
+        CollectSkuResponse collect, AnalyzeStackResponse? analyze, TokenUsageDto? tokenUsage = null, string? photoDataUri = null)
     {
         ArgumentNullException.ThrowIfNull(collect);
         List<Tile> tiles = [.. collect.Cells
@@ -47,7 +54,7 @@ public static class StackLayoutHtmlRenderer
         AppendSummary(html, collect, analyze, tokenUsage, tiles.Count(t => !IsSack(t.Cell)), tiles.Count(t => IsSack(t.Cell)));
         html.Append("<div class=\"panels\">");
         AppendGrid(html, collect, tiles, violations, palette);
-        AppendPhoto(html, collect, tiles, violations, palette);
+        AppendPhoto(html, collect, tiles, violations, palette, photoDataUri);
         html.Append("</div>");
         AppendLegend(html, tiles, analyze, palette);
         if (analyze is not null)
@@ -127,12 +134,15 @@ public static class StackLayoutHtmlRenderer
         [
             ("Decode", t.DecodeMs),
             ("Cek foto", t.InspectMs),
-            ("Deteksi kardus", t.DetectMs),
+            // sackDetectMs termasuk di dalam detectMs: dipisah supaya persentase tetap berjumlah 100%
+            ("Deteksi kardus", t.DetectMs - t.SackDetectMs),
+            ("Deteksi karung", t.SackDetectMs),
             ("Label locator", t.LabelLocateMs),
             ("OCR", t.OcrMs),
             ("Pencocokan SKU", t.SkuResolveMs),
             ("Susun grid", t.BuildMs),
         ];
+        bool sackModelActive = t.SackDetectMs > 0 || collect.Cells.Any(IsSack);
         if (stages.All(s => s.Ms <= 0))
         {
             return;
@@ -142,6 +152,11 @@ public static class StackLayoutHtmlRenderer
         html.Append("<dl class=\"stats timings\">");
         foreach ((string label, long ms) in stages)
         {
+            if (label == "Deteksi karung" && !sackModelActive)
+            {
+                continue; // model karung tidak aktif
+            }
+
             Stat(html, label, $"{ms.ToString("N0", Invariant)} ms · {(100.0 * ms / total).ToString("0", Invariant)}%");
         }
 
@@ -190,14 +205,31 @@ public static class StackLayoutHtmlRenderer
         CollectSkuResponse collect,
         List<Tile> tiles,
         Dictionary<int, List<ViolationDto>> violations,
-        Dictionary<string, string> palette)
+        Dictionary<string, string> palette,
+        string? photoDataUri)
     {
         Dictionary<int, CellDto> byId = tiles.ToDictionary(t => t.Id, t => t.Cell);
-        html.Append("<section class=\"panel\"><h2>Posisi di foto</h2><svg class=\"photo\" viewBox=\"0 0 ")
+        bool hasPhoto = !string.IsNullOrEmpty(photoDataUri);
+        html.Append("<section class=\"panel\"><h2>Posisi di foto</h2>");
+        if (hasPhoto)
+        {
+            html.Append("<div class=\"photo-tools\"><label><input type=\"checkbox\" id=\"toggle-photo\" checked> Foto asli</label>")
+                .Append("<label>Kotak <input type=\"range\" id=\"box-opacity\" min=\"0\" max=\"100\" value=\"30\" aria-label=\"Transparansi kotak\"></label></div>");
+        }
+
+        html.Append("<svg class=\"photo").Append(hasPhoto ? " has-photo" : string.Empty).Append("\" viewBox=\"0 0 ")
             .Append(collect.ImageWidth).Append(' ').Append(collect.ImageHeight)
             .Append("\" preserveAspectRatio=\"xMidYMid meet\" role=\"img\" aria-label=\"Posisi dus di foto\">")
             .Append("<rect class=\"frame\" x=\"0\" y=\"0\" width=\"").Append(collect.ImageWidth).Append("\" height=\"")
             .Append(collect.ImageHeight).Append("\"/>");
+        if (hasPhoto)
+        {
+            // foto boleh lebih kecil dari ukuran asli: digambar selebar imageWidth x imageHeight agar kotak tetap pas
+            html.Append("<image class=\"bg\" href=\"").Append(photoDataUri).Append("\" x=\"0\" y=\"0\" width=\"")
+                .Append(collect.ImageWidth).Append("\" height=\"").Append(collect.ImageHeight)
+                .Append("\" preserveAspectRatio=\"none\"/>");
+        }
+
         double stroke = Math.Max(collect.ImageWidth, collect.ImageHeight) / 300.0;
         foreach (Tile tile in tiles)
         {
@@ -237,7 +269,9 @@ public static class StackLayoutHtmlRenderer
                 .Append(E($"Label #{label.CartonId}: {read} · skor locator {Percent(label.Confidence)}")).Append("</title></rect>");
         }
 
-        html.Append("</svg><p class=\"muted\">Koordinat kotak asli di foto; garis = dus/karung menumpu objek di bawahnya (restsOn)")
+        html.Append("</svg><p class=\"muted\">")
+            .Append(hasPhoto ? "Latar = foto asli (diperkecil). " : string.Empty)
+            .Append("Koordinat kotak asli di foto; garis = dus/karung menumpu objek di bawahnya (restsOn)")
             .Append(collect.LabelBoxes.Count > 0 ? "; kotak merah = label hasil label locator (arahkan kursor: teks yang dibaca OCR)" : string.Empty)
             .Append(".</p></section>");
     }
@@ -446,7 +480,11 @@ public static class StackLayoutHtmlRenderer
         .box{fill:var(--sku);fill-opacity:.55;stroke:#222}
         .tile.sack{background:repeating-linear-gradient(0deg,var(--sku) 0 5px,hsl(35 30% 66%) 5px 10px);border-style:dashed}
         .box.sack{stroke-dasharray:24 12}
-        .box.unread{fill:#bbb}.box.violation{stroke:var(--bad);stroke-width:6}
+        .box.unread{fill:#bbb}
+        .photo.has-photo .box{fill-opacity:var(--box-opacity,.3)}
+        .photo.hide-photo image.bg{display:none}
+        .photo-tools{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-bottom:8px;font-size:13px}
+        .photo-tools label{display:flex;gap:6px;align-items:center}.box.violation{stroke:var(--bad);stroke-width:6}
         .support{stroke:var(--support);stroke-linecap:round}
         .label{fill:none;stroke:#e11d48;stroke-opacity:.9}
         .label:hover{stroke:#0a84ff}
@@ -465,6 +503,11 @@ public static class StackLayoutHtmlRenderer
     private const string Script = """
         (function(){
           function mark(ids,on){ids.forEach(function(id){document.querySelectorAll('[data-id="'+id+'"]').forEach(function(el){el.classList.toggle('hl',on);});});}
+          var photo=document.querySelector('svg.photo.has-photo');
+          var toggle=document.getElementById('toggle-photo');
+          var opacity=document.getElementById('box-opacity');
+          if(photo&&toggle){toggle.addEventListener('change',function(){photo.classList.toggle('hide-photo',!toggle.checked);});}
+          if(photo&&opacity){opacity.addEventListener('input',function(){photo.style.setProperty('--box-opacity',opacity.value/100);});}
           function ids(el){return el.dataset.path?el.dataset.path.split(' '):[el.dataset.id];}
           document.querySelectorAll('[data-id],[data-path]').forEach(function(el){
             el.addEventListener('mouseenter',function(){mark(ids(el),true);});

@@ -11,7 +11,7 @@ namespace StackInspection.Infrastructure.Vision;
 /// Membaca model dari <c>Vision:ModelsDirectory</c>: setiap subfolder berisi satu file <c>.onnx</c> dan
 /// (opsional) <c>model-card.json</c> hasil export Carton Trainer. Tanpa model card, input size dan
 /// threshold memakai default <see cref="VisionOptions"/>. Folder model pendukung (model card <c>task</c> berisi
-/// "classifier" atau "embedder") dilewati. Folder dipindai sekali saat start.
+/// "classifier" atau "embedder") dilewati, begitu juga folder yang tidak bisa dibaca (izin file). Folder dipindai sekali saat start.
 /// </summary>
 public sealed class FileSystemModelCatalog : IModelCatalog
 {
@@ -57,7 +57,19 @@ public sealed class FileSystemModelCatalog : IModelCatalog
         foreach (string folder in Directory.EnumerateDirectories(directory).Order(StringComparer.Ordinal))
         {
             string name = Path.GetFileName(folder);
-            ModelCardFile? card = ReadCard(Path.Combine(folder, "model-card.json"));
+            ModelCardFile? card;
+            try
+            {
+                card = ReadCard(Path.Combine(folder, "model-card.json"));
+            }
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException)
+            {
+                // folder/file model tidak bisa dibaca user proses (mis. upload dengan mode 600 milik root): lewati
+                // folder ini, jangan sampai daftar model, Swagger, dan Collect SKU ikut gagal
+                continue;
+            }
+
+
             if (IsAuxiliaryModel(card?.Task)
                 || string.Equals(name, defaults.LabelLocatorModel, StringComparison.Ordinal)
                 || string.Equals(name, defaults.LabelRecognizerModel, StringComparison.Ordinal)
@@ -69,9 +81,16 @@ public sealed class FileSystemModelCatalog : IModelCatalog
                 continue;
             }
 
-            if (ReadModel(folder, card, defaults) is DetectionModel model)
+            try
             {
-                models.Add(model);
+                if (ReadModel(folder, card, defaults) is DetectionModel model)
+                {
+                    models.Add(model);
+                }
+            }
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException)
+            {
+                continue; // isi folder tidak bisa didaftar: sama seperti di atas
             }
         }
 
