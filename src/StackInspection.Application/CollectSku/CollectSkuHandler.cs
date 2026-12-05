@@ -362,10 +362,12 @@ public sealed partial class CollectSkuHandler
             decodeMs,
             inspectMs - decodeMs,
             filterMs - inspectMs,
+            sackDetectMs,
             locateMs - filterMs,
             ocrMs - locateMs,
             resolveMs - ocrMs,
             front.Kept.Count,
+            sacks.Count,
             located.Length,
             texts.Count);
 
@@ -872,9 +874,20 @@ public sealed partial class CollectSkuHandler
 
     [LoggerMessage(
         Level = LogLevel.Information,
-        Message = "Collect SKU timing: decode {DecodeMs} ms, inspect {InspectMs} ms, detect {DetectMs} ms, label {LabelLocateMs} ms, ocr {OcrMs} ms, sku {SkuResolveMs} ms ({Cartons} kardus, {Labels} label, {Texts} teks)")]
+        Message = "Collect SKU timing: decode {DecodeMs} ms, inspect {InspectMs} ms, detect {DetectMs} ms (karung {SackDetectMs} ms), label {LabelLocateMs} ms, ocr {OcrMs} ms, sku {SkuResolveMs} ms ({Cartons} kardus, {Sacks} blok karung, {Labels} label, {Texts} teks)")]
     private static partial void LogTimings(
-        ILogger logger, long decodeMs, long inspectMs, long detectMs, long labelLocateMs, long ocrMs, long skuResolveMs, int cartons, int labels, int texts);
+        ILogger logger,
+        long decodeMs,
+        long inspectMs,
+        long detectMs,
+        long sackDetectMs,
+        long labelLocateMs,
+        long ocrMs,
+        long skuResolveMs,
+        int cartons,
+        int sacks,
+        int labels,
+        int texts);
 
     [LoggerMessage(
         Level = LogLevel.Information,

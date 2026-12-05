@@ -161,7 +161,7 @@ export interface CollectSkuTimingsDto {
   decodeMs: number;
   /** Photo gate: resolusi, fast-reject classifier, cek stempel kamera. */
   inspectMs: number;
-  /** Deteksi kardus + filter kotak bersarang, gate hasil deteksi, filter lapisan depan. */
+  /** Deteksi kardus + deteksi karung (sackDetectMs) + filter kotak bersarang, gate hasil deteksi, filter lapisan depan. */
   detectMs: number;
   /** Deteksi blok karung (0 jika model karung tidak aktif). Sudah termasuk di dalam detectMs. */
   sackDetectMs: number;

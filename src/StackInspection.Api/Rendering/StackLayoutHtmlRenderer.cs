@@ -127,12 +127,15 @@ public static class StackLayoutHtmlRenderer
         [
             ("Decode", t.DecodeMs),
             ("Cek foto", t.InspectMs),
-            ("Deteksi kardus", t.DetectMs),
+            // sackDetectMs termasuk di dalam detectMs: dipisah supaya persentase tetap berjumlah 100%
+            ("Deteksi kardus", t.DetectMs - t.SackDetectMs),
+            ("Deteksi karung", t.SackDetectMs),
             ("Label locator", t.LabelLocateMs),
             ("OCR", t.OcrMs),
             ("Pencocokan SKU", t.SkuResolveMs),
             ("Susun grid", t.BuildMs),
         ];
+        bool sackModelActive = t.SackDetectMs > 0 || collect.Cells.Any(IsSack);
         if (stages.All(s => s.Ms <= 0))
         {
             return;
@@ -142,6 +145,11 @@ public static class StackLayoutHtmlRenderer
         html.Append("<dl class=\"stats timings\">");
         foreach ((string label, long ms) in stages)
         {
+            if (label == "Deteksi karung" && !sackModelActive)
+            {
+                continue; // model karung tidak aktif
+            }
+
             Stat(html, label, $"{ms.ToString("N0", Invariant)} ms · {(100.0 * ms / total).ToString("0", Invariant)}%");
         }
 
