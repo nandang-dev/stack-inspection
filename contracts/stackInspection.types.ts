@@ -213,6 +213,17 @@ export interface StackPreviewFromResultRequest {
   outputTokens?: number | null;
 }
 
+/**
+ * Form multipart POST /api/v1/stack-inspections/preview-from-result-with-photo (response: HTML lampiran dengan foto
+ * asli di bawah kotak).
+ */
+export interface StackPreviewFromResultWithPhotoRequest extends StackPreviewFromResultRequest {
+  /** Wajib: CollectSkuResponse apa adanya, sebagai JSON string. */
+  collectResult: string;
+  /** Wajib: foto asli; ukuran setelah orientasi EXIF = imageWidth x imageHeight di collectResult. */
+  image: File | Blob;
+}
+
 export interface ViolationDto {
   type: ViolationType;
   /** id kardus yang melanggar → sorot semua cells dengan id ini. */
