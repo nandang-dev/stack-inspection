@@ -1,6 +1,9 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Net.Http.Headers;
 using StackInspection.Api.Contracts;
+using StackInspection.Api.Errors;
 using StackInspection.Api.Rendering;
 using StackInspection.Api.Swagger;
 using StackInspection.Application.Analyze;
@@ -46,12 +49,15 @@ public sealed class StackInspectionsController : ControllerBase
     /// <response code="200">Hasil deteksi dan pembacaan SKU.</response>
     /// <response code="400">File kosong, format tidak didukung, terlalu besar, tidak bisa dibaca, atau model tidak dikenal.</response>
     /// <response code="422">Foto tidak layak dinilai (<c>PHOTO_NOT_INSPECTABLE</c>).</response>
+    /// <response code="429">Server sedang memproses foto lain (<c>SERVER_BUSY</c>, batas <c>Vision:MaxConcurrentInspections</c>); ulangi setelah header <c>Retry-After</c>.</response>
     [HttpPost("collect-sku")]
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(100 * 1024 * 1024)]
+    [EnableRateLimiting(InspectionConcurrency.PolicyName)]
     [ProducesResponseType(typeof(CollectSkuResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status429TooManyRequests)]
     [SwaggerResponseExample(StatusCodes.Status200OK, typeof(CollectSkuResponseExample))]
     [SwaggerResponseExample(StatusCodes.Status422UnprocessableEntity, typeof(PhotoNotInspectableExample))]
     public async Task<ActionResult<CollectSkuResponse>> CollectSku(
@@ -100,25 +106,31 @@ public sealed class StackInspectionsController : ControllerBase
     /// yang akan digambar UI dari <c>cells</c> (sel ber-<c>id</c> sama digabung, dus melanggar diberi tanda merah),
     /// <b>posisi dus di foto</b> (SVG koordinat asli + garis <c>restsOn</c>), legenda SKU, tabel pelanggaran, dan
     /// jalur tumpukan. Arahkan kursor ke dus/baris tabel/jalur untuk menyorot dus yang sama di semua panel.
+    /// <br/>Response dikirim sebagai lampiran (<c>Content-Disposition: attachment</c>): di Swagger klik
+    /// <b>Download file</b> pada hasil Execute lalu buka file <c>.html</c>-nya di browser.
     /// <br/>Error tetap JSON seperti Collect SKU: 400 (file/model/masterSkus tidak valid) dan 422
     /// (<c>PHOTO_NOT_INSPECTABLE</c>).
     /// </remarks>
     /// <param name="request">Foto, candidateSkus, model, dan masterSkus (JSON array, opsional).</param>
     /// <param name="cancellationToken">Token pembatalan.</param>
     /// <response code="200">
-    /// Halaman HTML mandiri (<c>text/html; charset=utf-8</c>, tanpa file/library eksternal, responsive, mode
+    /// Halaman HTML mandiri (<c>text/html; charset=utf-8</c>, lampiran <c>stack-preview-{inspectionId}.html</c>,
+    /// tanpa file/library eksternal, responsive, mode
     /// terang/gelap). Jika <c>masterSkus</c> diisi, halaman menampilkan skor dan pelanggaran Analyze; jika kosong,
     /// hanya susunan dus dari Collect SKU.
     /// </response>
     /// <response code="400">File kosong/format tidak didukung/terlalu besar, model tidak dikenal, atau masterSkus bukan JSON/tidak valid.</response>
     /// <response code="422">Foto tidak layak dinilai (<c>PHOTO_NOT_INSPECTABLE</c>).</response>
+    /// <response code="429">Server sedang memproses foto lain (<c>SERVER_BUSY</c>); ulangi setelah header <c>Retry-After</c>.</response>
     [HttpPost("preview")]
     [Consumes("multipart/form-data")]
     [Produces("text/html", "application/json")]
     [RequestSizeLimit(100 * 1024 * 1024)]
+    [EnableRateLimiting(InspectionConcurrency.PolicyName)]
     [ProducesResponseType(typeof(string), StatusCodes.Status200OK, "text/html")]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest, "application/json")]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity, "application/json")]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status429TooManyRequests, "application/json")]
     [SwaggerResponseExample(StatusCodes.Status422UnprocessableEntity, typeof(PhotoNotInspectableExample))]
     public async Task<ContentResult> Preview([FromForm] StackPreviewRequest request, CancellationToken cancellationToken)
     {
@@ -139,7 +151,64 @@ public sealed class StackInspectionsController : ControllerBase
         AnalyzeStackResponse? analyze = masters.Count == 0
             ? null
             : _analyze.Handle(new AnalyzeStackRequest { CollectResult = collect, MasterSkus = masters });
-        return Content(StackLayoutHtmlRenderer.Render(collect, analyze), "text/html; charset=utf-8");
+        return HtmlAttachment(collect, analyze);
+    }
+
+    /// <summary>Preview dari hasil: render response Collect SKU yang sudah ada (mis. output LLM) tanpa foto.</summary>
+    /// <remarks>
+    /// Untuk memvalidasi hasil dari sumber lain dengan skema <c>CollectSkuResponse</c> yang sama, misalnya output
+    /// LLM pada benchmark (<c>brief/PROMPT-benchmark-llm-vs-api.md</c>). <b>Body = response Collect SKU apa
+    /// adanya</b> (langsung tempel, tanpa dibungkus). Query opsional: <c>masterSkus</c> (JSON array, sama seperti
+    /// Preview) serta <c>inputTokens</c>/<c>outputTokens</c> (token LLM; halaman menampilkan keduanya beserta
+    /// totalnya). Tidak ada proses vision, sehingga cepat dan tidak dibatasi antrean inspeksi.
+    /// <br/>Validasi lebih ketat dari Analyze karena hasilnya bukan dari Collect SKU: <c>imageWidth</c>/
+    /// <c>imageHeight</c>/<c>rowCount</c>/<c>columnCount</c> &gt; 0, setiap sel di dalam grid (satu sel boleh
+    /// berisi lebih dari satu dus, seperti output Collect SKU), entri ber-<c>id</c> sama berisi data sama, <c>restsOn</c> merujuk dus yang ada di bawahnya,
+    /// <c>level</c> = 0 jika <c>restsOn</c> kosong atau 1 + level tertinggi di <c>restsOn</c>, dan
+    /// <c>boundingBox</c> valid di dalam foto. Semua kesalahan dilaporkan sekaligus di 400.
+    /// <br/>Response dikirim sebagai lampiran (<c>Content-Disposition: attachment</c>): di Swagger klik
+    /// <b>Download file</b> pada hasil Execute lalu buka file <c>.html</c>-nya di browser. Panel foto hanya
+    /// menampilkan kotak dus (foto asli tidak dikirim).
+    /// </remarks>
+    /// <param name="collectResult">Response Collect SKU (atau output LLM berskema sama) apa adanya.</param>
+    /// <param name="request">Master SKU (opsional) dan pemakaian token LLM (opsional).</param>
+    /// <response code="200">
+    /// Halaman HTML mandiri (<c>text/html; charset=utf-8</c>, lampiran <c>stack-preview-{inspectionId}.html</c>),
+    /// sama seperti endpoint Preview. Jika <c>masterSkus</c> diisi, halaman menampilkan skor dan pelanggaran
+    /// Analyze; jika kosong, hanya susunan dus. Jika <c>inputTokens</c>/<c>outputTokens</c> diisi, ringkasan
+    /// menampilkan Token input, Token output, dan Total token (input + output).
+    /// </response>
+    /// <response code="400">
+    /// Body bukan JSON valid atau tidak sesuai skema (mis. <c>readStatus</c> tidak dikenal), hasil Collect SKU
+    /// kosong/tidak konsisten (lihat aturan di atas), <c>masterSkus</c> bukan JSON/tidak valid, atau token bernilai negatif.
+    /// </response>
+    [HttpPost("preview-from-result")]
+    [Consumes("application/json")]
+    [Produces("text/html", "application/json")]
+    [ProducesResponseType(typeof(string), StatusCodes.Status200OK, "text/html")]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest, "application/json")]
+    [SwaggerRequestExample(typeof(CollectSkuResponse), typeof(PreviewFromResultBodyExample))]
+    public ContentResult PreviewFromResult(
+        [FromBody] CollectSkuResponse collectResult,
+        [FromQuery] StackPreviewFromResultRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        List<MasterSkuDto> masters = ParseMasterSkus(request.MasterSkus);
+        AnalyzeStackHandler.ValidateCollectResult(collectResult);
+        AnalyzeStackResponse? analyze = masters.Count == 0
+            ? null
+            : _analyze.Handle(new AnalyzeStackRequest { CollectResult = collectResult, MasterSkus = masters });
+        return HtmlAttachment(collectResult, analyze, request.ToTokenUsage());
+    }
+
+    private ContentResult HtmlAttachment(CollectSkuResponse collect, AnalyzeStackResponse? analyze, TokenUsageDto? tokenUsage = null)
+    {
+        // attachment: Swagger UI menampilkan tombol "Download file" (HTML tidak dirender di Swagger)
+        Response.Headers.ContentDisposition = new ContentDispositionHeaderValue("attachment")
+        {
+            FileName = $"stack-preview-{collect.InspectionId:N}.html",
+        }.ToString();
+        return Content(StackLayoutHtmlRenderer.Render(collect, analyze, tokenUsage), "text/html; charset=utf-8");
     }
 
     private static List<MasterSkuDto> ParseMasterSkus(string? json)

@@ -99,6 +99,9 @@ public sealed class OnnxCartonDetector : ICartonDetector, IDisposable
         {
             IntraOpNumThreads = _options.Threads,
             GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
+            // tanpa arena/memory pattern: memori dikembalikan setelah inferensi, bukan ditahan sebesar puncak
+            EnableCpuMemArena = false,
+            EnableMemoryPattern = false,
         };
         return new InferenceSession(path, sessionOptions);
     }
@@ -134,7 +137,7 @@ public sealed class OnnxCartonDetector : ICartonDetector, IDisposable
     }
 
     /// <summary>HWC uint8 BGR → CHW float32 tanpa normalisasi (0–255), sesuai training YOLOX.</summary>
-    private static float[] ToChwFloat(Mat canvas, int size)
+    internal static float[] ToChwFloat(Mat canvas, int size)
     {
         int plane = size * size;
         float[] chw = new float[3 * plane];
