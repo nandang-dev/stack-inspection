@@ -354,6 +354,23 @@ public sealed class FrontLayerOptions
     public double MinTopHeightRatio { get; set; } = 0.55;
 }
 
+/// <summary>Halaman HTML Preview (section <c>Preview</c>).</summary>
+public sealed class PreviewOptions
+{
+    public const string SectionName = "Preview";
+
+    /// <summary>
+    /// Sisi terpanjang foto yang disisipkan ke halaman Preview (px). Foto diperkecil agar file HTML tetap ringan;
+    /// kotak di atasnya tetap memakai koordinat foto asli.
+    /// </summary>
+    [Range(320, 8000)]
+    public int PhotoMaxSide { get; set; } = 1600;
+
+    /// <summary>Kualitas JPEG foto di halaman Preview (30–100).</summary>
+    [Range(30, 100)]
+    public int PhotoJpegQuality { get; set; } = 80;
+}
+
 /// <summary>Batas upload (section <c>Upload</c>).</summary>
 public sealed class UploadOptions
 {

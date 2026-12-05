@@ -55,4 +55,27 @@ public class StackLayoutHtmlRendererTests
         Assert.Contains("<dt>Deteksi kardus</dt><dd>400 ms", html, StringComparison.Ordinal);
         Assert.DoesNotContain("Deteksi karung", html, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Photo_IsDrawnUnderBoxes_WithControls()
+    {
+        const string photo = "data:image/jpeg;base64,AAAA";
+
+        string html = StackLayoutHtmlRenderer.Render(Collect(400, 0, withSack: false), analyze: null, photoDataUri: photo);
+
+        int image = html.IndexOf("<image class=\"bg\" href=\"" + photo + "\" x=\"0\" y=\"0\" width=\"200\" height=\"200\"", StringComparison.Ordinal);
+        Assert.True(image > 0);
+        Assert.True(image < html.IndexOf("<rect class=\"box", StringComparison.Ordinal)); // foto di bawah kotak
+        Assert.Contains("id=\"toggle-photo\"", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"box-opacity\"", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void WithoutPhoto_HasNoImageOrControls()
+    {
+        string html = StackLayoutHtmlRenderer.Render(Collect(400, 0, withSack: false), analyze: null);
+
+        Assert.DoesNotContain("<image", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("id=\"toggle-photo\"", html, StringComparison.Ordinal);
+    }
 }
