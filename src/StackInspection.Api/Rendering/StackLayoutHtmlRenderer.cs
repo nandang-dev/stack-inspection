@@ -22,7 +22,14 @@ public static class StackLayoutHtmlRenderer
     /// Membuat halaman HTML; <paramref name="analyze"/> <c>null</c> = tanpa skor dan pelanggaran,
     /// <paramref name="tokenUsage"/> <c>null</c> = tanpa ringkasan token LLM.
     /// </summary>
-    public static string Render(CollectSkuResponse collect, AnalyzeStackResponse? analyze, TokenUsageDto? tokenUsage = null)
+    /// <param name="collect">Response Collect SKU.</param>
+    /// <param name="analyze">Hasil Analyze, atau null jika masterSkus tidak diisi.</param>
+    /// <param name="tokenUsage">Pemakaian token LLM (Preview dari hasil), atau null.</param>
+    /// <param name="photoDataUri">
+    /// Foto asli (data URI, sudah diputar sesuai EXIF; boleh diperkecil) sebagai latar panel posisi di foto, atau null.
+    /// </param>
+    public static string Render(
+        CollectSkuResponse collect, AnalyzeStackResponse? analyze, TokenUsageDto? tokenUsage = null, string? photoDataUri = null)
     {
         ArgumentNullException.ThrowIfNull(collect);
         List<Tile> tiles = [.. collect.Cells
@@ -44,10 +51,10 @@ public static class StackLayoutHtmlRenderer
         html.Append("<!doctype html><html lang=\"id\"><head><meta charset=\"utf-8\">")
             .Append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
             .Append("<title>Simulasi Susunan Dus</title><style>").Append(Css).Append("</style></head><body><main>");
-        AppendSummary(html, collect, analyze, tokenUsage, tiles.Count);
+        AppendSummary(html, collect, analyze, tokenUsage, tiles.Count(t => !IsSack(t.Cell)), tiles.Count(t => IsSack(t.Cell)));
         html.Append("<div class=\"panels\">");
         AppendGrid(html, collect, tiles, violations, palette);
-        AppendPhoto(html, collect, tiles, violations, palette);
+        AppendPhoto(html, collect, tiles, violations, palette, photoDataUri);
         html.Append("</div>");
         AppendLegend(html, tiles, analyze, palette);
         if (analyze is not null)
@@ -62,7 +69,7 @@ public static class StackLayoutHtmlRenderer
     }
 
     private static void AppendSummary(
-        StringBuilder html, CollectSkuResponse collect, AnalyzeStackResponse? analyze, TokenUsageDto? tokenUsage, int cartons)
+        StringBuilder html, CollectSkuResponse collect, AnalyzeStackResponse? analyze, TokenUsageDto? tokenUsage, int cartons, int sacks)
     {
         html.Append("<header><div><h1>Simulasi Susunan Dus</h1><p class=\"muted\">Inspeksi ")
             .Append(E(collect.InspectionId.ToString())).Append(" · model ").Append(E(collect.Model))
@@ -76,6 +83,11 @@ public static class StackLayoutHtmlRenderer
 
         html.Append("</header><dl class=\"stats\">");
         Stat(html, "Dus", cartons.ToString(Invariant));
+        if (sacks > 0)
+        {
+            Stat(html, "Blok karung", sacks.ToString(Invariant));
+        }
+
         Stat(html, "Grid", $"{collect.RowCount} × {collect.ColumnCount}");
         Stat(html, "Jalur tumpukan", collect.Stacks.Count.ToString(Invariant));
         Stat(html, "Lapisan belakang dibuang", collect.ExcludedBackLayerCount.ToString(Invariant));
@@ -122,12 +134,15 @@ public static class StackLayoutHtmlRenderer
         [
             ("Decode", t.DecodeMs),
             ("Cek foto", t.InspectMs),
-            ("Deteksi kardus", t.DetectMs),
+            // sackDetectMs termasuk di dalam detectMs: dipisah supaya persentase tetap berjumlah 100%
+            ("Deteksi kardus", t.DetectMs - t.SackDetectMs),
+            ("Deteksi karung", t.SackDetectMs),
             ("Label locator", t.LabelLocateMs),
             ("OCR", t.OcrMs),
             ("Pencocokan SKU", t.SkuResolveMs),
             ("Susun grid", t.BuildMs),
         ];
+        bool sackModelActive = t.SackDetectMs > 0 || collect.Cells.Any(IsSack);
         if (stages.All(s => s.Ms <= 0))
         {
             return;
@@ -137,6 +152,11 @@ public static class StackLayoutHtmlRenderer
         html.Append("<dl class=\"stats timings\">");
         foreach ((string label, long ms) in stages)
         {
+            if (label == "Deteksi karung" && !sackModelActive)
+            {
+                continue; // model karung tidak aktif
+            }
+
             Stat(html, label, $"{ms.ToString("N0", Invariant)} ms · {(100.0 * ms / total).ToString("0", Invariant)}%");
         }
 
@@ -165,18 +185,19 @@ public static class StackLayoutHtmlRenderer
             CellDto c = tile.Cell;
             bool violating = violations.ContainsKey(tile.Id);
             html.Append("<div class=\"tile").Append(violating ? " violation" : string.Empty)
-                .Append(IsUnread(c) ? " unread" : string.Empty).Append("\" data-id=\"").Append(tile.Id)
+                .Append(IsUnread(c) ? " unread" : string.Empty).Append(IsSack(c) ? " sack" : string.Empty)
+                .Append("\" data-id=\"").Append(tile.Id)
                 .Append("\" style=\"grid-column:").Append(tile.Column + 1).Append(" / span ").Append(tile.ColumnSpan)
                 .Append(";grid-row:").Append(tile.Row + 1).Append(" / span ").Append(tile.RowSpan)
                 .Append(";--sku:").Append(palette[c.Sku]).Append("\" title=\"").Append(E(Tooltip(tile, violations))).Append("\">")
-                .Append("<span class=\"sku\">").Append(E(ShortSku(c.Sku))).Append("</span>")
+                .Append("<span class=\"sku\">").Append(E(IsSack(c) ? "karung" : ShortSku(c.Sku))).Append("</span>")
                 .Append("<span class=\"meta\">#").Append(tile.Id).Append(" · L").Append(c.Level).Append("</span>")
                 .Append(ConfidenceLabel(c) is { Length: > 0 } confidence ? $"<span class=\"conf\">{E(confidence)}</span>" : string.Empty)
                 .Append(violating ? "<span class=\"flag\" aria-label=\"melanggar\">!</span>" : string.Empty)
                 .Append("</div>");
         }
 
-        html.Append("</div><p class=\"muted\">Kotak = satu dus (id sama digabung). L = level fisik (0 = lantai). Persen = keyakinan OCR; ✎ = SKU dikoreksi; ≈ = ditebak dari kemiripan tampilan. Arahkan kursor/ketuk untuk detail.</p></section>");
+        html.Append("</div><p class=\"muted\">Kotak = satu dus atau satu blok karung (id sama digabung). L = level fisik (0 = lantai). Persen = keyakinan OCR; ✎ = SKU dikoreksi; ≈ = ditebak dari kemiripan tampilan. Arahkan kursor/ketuk untuk detail.</p></section>");
     }
 
     private static void AppendPhoto(
@@ -184,14 +205,31 @@ public static class StackLayoutHtmlRenderer
         CollectSkuResponse collect,
         List<Tile> tiles,
         Dictionary<int, List<ViolationDto>> violations,
-        Dictionary<string, string> palette)
+        Dictionary<string, string> palette,
+        string? photoDataUri)
     {
         Dictionary<int, CellDto> byId = tiles.ToDictionary(t => t.Id, t => t.Cell);
-        html.Append("<section class=\"panel\"><h2>Posisi di foto</h2><svg class=\"photo\" viewBox=\"0 0 ")
+        bool hasPhoto = !string.IsNullOrEmpty(photoDataUri);
+        html.Append("<section class=\"panel\"><h2>Posisi di foto</h2>");
+        if (hasPhoto)
+        {
+            html.Append("<div class=\"photo-tools\"><label><input type=\"checkbox\" id=\"toggle-photo\" checked> Foto asli</label>")
+                .Append("<label>Kotak <input type=\"range\" id=\"box-opacity\" min=\"0\" max=\"100\" value=\"30\" aria-label=\"Transparansi kotak\"></label></div>");
+        }
+
+        html.Append("<svg class=\"photo").Append(hasPhoto ? " has-photo" : string.Empty).Append("\" viewBox=\"0 0 ")
             .Append(collect.ImageWidth).Append(' ').Append(collect.ImageHeight)
             .Append("\" preserveAspectRatio=\"xMidYMid meet\" role=\"img\" aria-label=\"Posisi dus di foto\">")
             .Append("<rect class=\"frame\" x=\"0\" y=\"0\" width=\"").Append(collect.ImageWidth).Append("\" height=\"")
             .Append(collect.ImageHeight).Append("\"/>");
+        if (hasPhoto)
+        {
+            // foto boleh lebih kecil dari ukuran asli: digambar selebar imageWidth x imageHeight agar kotak tetap pas
+            html.Append("<image class=\"bg\" href=\"").Append(photoDataUri).Append("\" x=\"0\" y=\"0\" width=\"")
+                .Append(collect.ImageWidth).Append("\" height=\"").Append(collect.ImageHeight)
+                .Append("\" preserveAspectRatio=\"none\"/>");
+        }
+
         double stroke = Math.Max(collect.ImageWidth, collect.ImageHeight) / 300.0;
         foreach (Tile tile in tiles)
         {
@@ -212,7 +250,8 @@ public static class StackLayoutHtmlRenderer
         {
             BoundingBoxDto b = tile.Cell.BoundingBox;
             html.Append("<rect class=\"box").Append(violations.ContainsKey(tile.Id) ? " violation" : string.Empty)
-                .Append(IsUnread(tile.Cell) ? " unread" : string.Empty).Append("\" data-id=\"").Append(tile.Id)
+                .Append(IsUnread(tile.Cell) ? " unread" : string.Empty).Append(IsSack(tile.Cell) ? " sack" : string.Empty)
+                .Append("\" data-id=\"").Append(tile.Id)
                 .Append("\" x=\"").Append(b.X1).Append("\" y=\"").Append(b.Y1).Append("\" width=\"").Append(b.X2 - b.X1)
                 .Append("\" height=\"").Append(b.Y2 - b.Y1).Append("\" style=\"--sku:").Append(palette[tile.Cell.Sku])
                 .Append("\" stroke-width=\"").Append(N(stroke)).Append("\"><title>").Append(E(Tooltip(tile, violations)))
@@ -230,7 +269,9 @@ public static class StackLayoutHtmlRenderer
                 .Append(E($"Label #{label.CartonId}: {read} · skor locator {Percent(label.Confidence)}")).Append("</title></rect>");
         }
 
-        html.Append("</svg><p class=\"muted\">Koordinat kotak asli di foto; garis = dus menumpu dus di bawahnya (restsOn)")
+        html.Append("</svg><p class=\"muted\">")
+            .Append(hasPhoto ? "Latar = foto asli (diperkecil). " : string.Empty)
+            .Append("Koordinat kotak asli di foto; garis = dus/karung menumpu objek di bawahnya (restsOn)")
             .Append(collect.LabelBoxes.Count > 0 ? "; kotak merah = label hasil label locator (arahkan kursor: teks yang dibaca OCR)" : string.Empty)
             .Append(".</p></section>");
     }
@@ -240,7 +281,10 @@ public static class StackLayoutHtmlRenderer
     {
         Dictionary<string, SkuSummaryDto> summary = analyze?.SkuSummary.ToDictionary(s => s.Sku, StringComparer.Ordinal) ?? [];
         html.Append("<section class=\"panel wide\"><h2>SKU</h2><ul class=\"legend\">");
-        foreach (IGrouping<string, Tile> group in tiles.GroupBy(t => t.Cell.Sku, StringComparer.Ordinal).OrderByDescending(g => g.Count()))
+        foreach (IGrouping<string, Tile> group in tiles
+            .Where(t => !IsSack(t.Cell))
+            .GroupBy(t => t.Cell.Sku, StringComparer.Ordinal)
+            .OrderByDescending(g => g.Count()))
         {
             SkuSummaryDto? info = summary.GetValueOrDefault(group.Key);
             html.Append("<li><span class=\"swatch\" style=\"--sku:").Append(palette[group.Key]).Append("\"></span><b>")
@@ -257,6 +301,13 @@ public static class StackLayoutHtmlRenderer
             }
 
             html.Append("</li>");
+        }
+
+        int sacks = tiles.Count(t => IsSack(t.Cell));
+        if (sacks > 0)
+        {
+            html.Append("<li><span class=\"swatch sack\" style=\"--sku:").Append(SackColor).Append("\"></span><b>Blok karung</b> · ")
+                .Append(sacks).Append(" blok · tanpa SKU, tidak dinilai</li>");
         }
 
         html.Append("</ul></section>");
@@ -289,7 +340,7 @@ public static class StackLayoutHtmlRenderer
         {
             html.Append("<li data-path=\"").Append(string.Join(' ', stack.Cartons.Select(c => c.Id!.Value))).Append("\">")
                 .Append(string.Join(" → ", stack.Cartons.Select(c => "#" + c.Id!.Value.ToString(Invariant))))
-                .Append(" <span class=\"muted\">(").Append(stack.Height).Append(" dus)</span></li>");
+                .Append(" <span class=\"muted\">(").Append(stack.Height).Append(" objek)</span></li>");
         }
 
         html.Append("</ol></section>");
@@ -320,6 +371,15 @@ public static class StackLayoutHtmlRenderer
     {
         CellDto c = tile.Cell;
         StringBuilder text = new();
+        if (IsSack(c))
+        {
+            BoundingBoxDto b = c.BoundingBox;
+            return string.Create(
+                Invariant,
+                $"#{tile.Id} · blok karung (tanpa SKU, tidak dinilai)\nKotak {b.X2 - b.X1}×{b.Y2 - b.Y1} px · deteksi {Percent(c.DetectionConfidence)}\nLevel {c.Level} · menumpu: ")
+                + (c.RestsOn is { Count: > 0 } below ? string.Join(", ", below.Select(i => "#" + i.ToString(Invariant))) : "lantai");
+        }
+
         text.Append('#').Append(tile.Id).Append(" · SKU ").Append(c.Sku).Append(" (").Append(c.ReadStatus).Append(')')
             .Append("\nOCR: ").Append(c.OcrText ?? "-")
             .Append(c.ReadStatus switch
@@ -341,13 +401,17 @@ public static class StackLayoutHtmlRenderer
     /// <summary>Label keyakinan di tile: "87%", "✎ 87%" (dikoreksi), "≈91%" (kemiripan tampilan), kosong jika tidak terbaca.</summary>
     private static string ConfidenceLabel(CellDto cell) => cell.ReadStatus switch
     {
-        ReadStatus.LabelNotVisible => string.Empty,
+        ReadStatus.LabelNotVisible or ReadStatus.NotApplicable => string.Empty,
         ReadStatus.InferredByAppearance => "≈" + Percent(cell.OcrConfidence),
         ReadStatus.Corrected => "✎ " + Percent(cell.OcrConfidence),
         _ => Percent(cell.OcrConfidence),
     };
 
     private static string Percent(double value) => string.Create(Invariant, $"{Math.Clamp(value, 0, 1) * 100:0}%");
+
+    private const string SackColor = "hsl(35 30% 58%)";
+
+    private static bool IsSack(CellDto cell) => cell.ObjectType == ObjectType.Sack;
 
     private static bool IsUnread(CellDto cell) => cell.ReadStatus is ReadStatus.Unknown or ReadStatus.LabelNotVisible;
 
@@ -368,7 +432,8 @@ public static class StackLayoutHtmlRenderer
         int index = 0;
         foreach (string sku in skus.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
         {
-            palette[sku] = sku is SkuCodes.Unknown or SkuCodes.LabelNotVisible
+            // SKU kosong hanya dipakai blok karung
+            palette[sku] = sku.Length == 0 ? SackColor : sku is SkuCodes.Unknown or SkuCodes.LabelNotVisible
                 ? "hsl(0 0% 72%)"
                 : string.Create(Invariant, $"hsl({((index++ * 137.508) + 25) % 360:0} 62% 62%)");
         }
@@ -413,7 +478,13 @@ public static class StackLayoutHtmlRenderer
         .photo{width:100%;height:auto;max-height:80vh;display:block}
         .frame{fill:none;stroke:var(--line);stroke-width:4}
         .box{fill:var(--sku);fill-opacity:.55;stroke:#222}
-        .box.unread{fill:#bbb}.box.violation{stroke:var(--bad);stroke-width:6}
+        .tile.sack{background:repeating-linear-gradient(0deg,var(--sku) 0 5px,hsl(35 30% 66%) 5px 10px);border-style:dashed}
+        .box.sack{stroke-dasharray:24 12}
+        .box.unread{fill:#bbb}
+        .photo.has-photo .box{fill-opacity:var(--box-opacity,.3)}
+        .photo.hide-photo image.bg{display:none}
+        .photo-tools{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-bottom:8px;font-size:13px}
+        .photo-tools label{display:flex;gap:6px;align-items:center}.box.violation{stroke:var(--bad);stroke-width:6}
         .support{stroke:var(--support);stroke-linecap:round}
         .label{fill:none;stroke:#e11d48;stroke-opacity:.9}
         .label:hover{stroke:#0a84ff}
@@ -432,6 +503,11 @@ public static class StackLayoutHtmlRenderer
     private const string Script = """
         (function(){
           function mark(ids,on){ids.forEach(function(id){document.querySelectorAll('[data-id="'+id+'"]').forEach(function(el){el.classList.toggle('hl',on);});});}
+          var photo=document.querySelector('svg.photo.has-photo');
+          var toggle=document.getElementById('toggle-photo');
+          var opacity=document.getElementById('box-opacity');
+          if(photo&&toggle){toggle.addEventListener('change',function(){photo.classList.toggle('hide-photo',!toggle.checked);});}
+          if(photo&&opacity){opacity.addEventListener('input',function(){photo.style.setProperty('--box-opacity',opacity.value/100);});}
           function ids(el){return el.dataset.path?el.dataset.path.split(' '):[el.dataset.id];}
           document.querySelectorAll('[data-id],[data-path]').forEach(function(el){
             el.addEventListener('mouseenter',function(){mark(ids(el),true);});

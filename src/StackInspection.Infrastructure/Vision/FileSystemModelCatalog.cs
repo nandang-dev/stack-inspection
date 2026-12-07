@@ -11,7 +11,7 @@ namespace StackInspection.Infrastructure.Vision;
 /// Membaca model dari <c>Vision:ModelsDirectory</c>: setiap subfolder berisi satu file <c>.onnx</c> dan
 /// (opsional) <c>model-card.json</c> hasil export Carton Trainer. Tanpa model card, input size dan
 /// threshold memakai default <see cref="VisionOptions"/>. Folder model pendukung (model card <c>task</c> berisi
-/// "classifier" atau "embedder") dilewati. Folder dipindai sekali saat start.
+/// "classifier" atau "embedder") dilewati, begitu juga folder yang tidak bisa dibaca (izin file). Folder dipindai sekali saat start.
 /// </summary>
 public sealed class FileSystemModelCatalog : IModelCatalog
 {
@@ -57,42 +57,79 @@ public sealed class FileSystemModelCatalog : IModelCatalog
         foreach (string folder in Directory.EnumerateDirectories(directory).Order(StringComparer.Ordinal))
         {
             string name = Path.GetFileName(folder);
-            ModelCardFile? card = ReadCard(Path.Combine(folder, "model-card.json"));
+            ModelCardFile? card;
+            try
+            {
+                card = ReadCard(Path.Combine(folder, "model-card.json"));
+            }
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException)
+            {
+                // folder/file model tidak bisa dibaca user proses (mis. upload dengan mode 600 milik root): lewati
+                // folder ini, jangan sampai daftar model, Swagger, dan Collect SKU ikut gagal
+                continue;
+            }
+
+
             if (IsAuxiliaryModel(card?.Task)
                 || string.Equals(name, defaults.LabelLocatorModel, StringComparison.Ordinal)
-                || string.Equals(name, defaults.LabelRecognizerModel, StringComparison.Ordinal))
+                || string.Equals(name, defaults.LabelRecognizerModel, StringComparison.Ordinal)
+                || string.Equals(name, defaults.SackModel, StringComparison.Ordinal))
             {
-                // classifier fast reject / embedder tampilan / label locator / recognizer teks, bukan model deteksi
-                // kardus. Model card label locator dan recognizer belum tentu berisi task, jadi juga dikenali dari namanya.
+                // classifier fast reject / embedder tampilan / label locator / recognizer teks / detektor karung, bukan
+                // model deteksi kardus. Model card label locator, recognizer, dan karung belum tentu berisi task yang
+                // membedakannya, jadi juga dikenali dari namanya.
                 continue;
             }
 
-            string? onnxFile = card?.Onnx?.File is { Length: > 0 } file && File.Exists(Path.Combine(folder, file))
-                ? Path.Combine(folder, file)
-                : Directory.EnumerateFiles(folder, "*.onnx").Order(StringComparer.Ordinal).FirstOrDefault();
-            if (onnxFile is null)
+            try
             {
-                continue;
+                if (ReadModel(folder, card, defaults) is DetectionModel model)
+                {
+                    models.Add(model);
+                }
             }
-
-            models.Add(new DetectionModel(
-                Name: name,
-                OnnxPath: onnxFile,
-                InputSize: card?.InputSize is > 0 ? card.InputSize.Value : defaults.InputSize,
-                ConfidenceThreshold: card?.RecommendedThresholds?.Confidence ?? defaults.ConfidenceThreshold,
-                IouThreshold: card?.RecommendedThresholds?.Iou ?? defaults.IouThreshold,
-                Status: card?.Status,
-                BaseModel: card?.BaseModel,
-                DatasetVersion: card?.DatasetVersion,
-                TrainedAt: card?.TrainedAt,
-                Metrics: card?.Metrics is { } m ? new ModelMetrics(m.Precision, m.Recall, m.Map50, m.Map50To95) : null));
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException)
+            {
+                continue; // isi folder tidak bisa didaftar: sama seperti di atas
+            }
         }
 
         return models;
     }
 
     /// <summary>
-    /// Model pendukung (Photo:ClassifierModel, Vision:AppearanceModel, Vision:LabelLocatorModel, Vision:LabelRecognizerModel) yang tidak boleh muncul
+    /// Model YOLOX di <paramref name="folder"/> (file <c>.onnx</c> + <c>model-card.json</c> opsional), atau <c>null</c> jika
+    /// folder tidak berisi file <c>.onnx</c>. Input size dan threshold dari model card, default dari <paramref name="defaults"/>.
+    /// </summary>
+    public static DetectionModel? ReadModel(string folder, VisionOptions defaults) =>
+        ReadModel(folder, ReadCard(Path.Combine(folder, "model-card.json")), defaults);
+
+    private static DetectionModel? ReadModel(string folder, ModelCardFile? card, VisionOptions defaults)
+    {
+        ArgumentNullException.ThrowIfNull(defaults);
+        string? onnxFile = card?.Onnx?.File is { Length: > 0 } file && File.Exists(Path.Combine(folder, file))
+            ? Path.Combine(folder, file)
+            : Directory.Exists(folder) ? Directory.EnumerateFiles(folder, "*.onnx").Order(StringComparer.Ordinal).FirstOrDefault() : null;
+        if (onnxFile is null)
+        {
+            return null;
+        }
+
+        return new DetectionModel(
+            Name: Path.GetFileName(folder),
+            OnnxPath: onnxFile,
+            InputSize: card?.InputSize is > 0 ? card.InputSize.Value : defaults.InputSize,
+            ConfidenceThreshold: card?.RecommendedThresholds?.Confidence ?? defaults.ConfidenceThreshold,
+            IouThreshold: card?.RecommendedThresholds?.Iou ?? defaults.IouThreshold,
+            Status: card?.Status,
+            BaseModel: card?.BaseModel,
+            DatasetVersion: card?.DatasetVersion,
+            TrainedAt: card?.TrainedAt,
+            Metrics: card?.Metrics is { } m ? new ModelMetrics(m.Precision, m.Recall, m.Map50, m.Map50To95) : null);
+    }
+
+    /// <summary>
+    /// Model pendukung (Photo:ClassifierModel, Vision:AppearanceModel, Vision:LabelLocatorModel, Vision:LabelRecognizerModel, Vision:SackModel) yang tidak boleh muncul
     /// sebagai detektor.
     /// </summary>
     private static bool IsAuxiliaryModel(string? task) =>

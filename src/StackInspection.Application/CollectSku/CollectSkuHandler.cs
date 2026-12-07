@@ -22,6 +22,8 @@ public sealed record SkuReading(string Sku, string? OcrText, double Confidence, 
 /// filter lapisan depan → OCR area label semua kardus (tahap 2 opsional: seluruh kardus yang belum terbaca) →
 /// teks dicocokkan ke kardus berdasarkan posisi (area label dulu, fallback seluruh kardus) → fuzzy match → koreksi mayoritas → lengkapi potongan nomor →
 /// SKU dari kardus yang tampilannya mirip → grid tampilan + relasi tumpuan (satu entri cell per sel grid).
+/// Jika <c>Vision:SackModel</c> diatur, blok karung dideteksi setelah kardus: kardus palsu di dalam blok karung dibuang,
+/// blok karung tidak dibaca OCR, tetapi ikut grid dan relasi tumpuan sebagai cell <c>objectType</c> <c>Sack</c>.
 /// </summary>
 public sealed partial class CollectSkuHandler
 {
@@ -33,6 +35,7 @@ public sealed partial class CollectSkuHandler
 
     private readonly IImageDecoder _decoder;
     private readonly ICartonDetector _detector;
+    private readonly ISackDetector _sackDetector;
     private readonly IModelCatalog _models;
     private readonly ISkuLabelReader _reader;
     private readonly ICartonEmbedder _embedder;
@@ -49,6 +52,7 @@ public sealed partial class CollectSkuHandler
     public CollectSkuHandler(
         IImageDecoder decoder,
         ICartonDetector detector,
+        ISackDetector sackDetector,
         IModelCatalog models,
         ISkuLabelReader reader,
         ICartonEmbedder embedder,
@@ -68,6 +72,7 @@ public sealed partial class CollectSkuHandler
         ArgumentNullException.ThrowIfNull(photo);
         _decoder = decoder;
         _detector = detector;
+        _sackDetector = sackDetector;
         _models = models;
         _reader = reader;
         _embedder = embedder;
@@ -97,9 +102,19 @@ public sealed partial class CollectSkuHandler
         long inspectMs = stopwatch.ElapsedMilliseconds;
 
         IReadOnlyList<CartonBox> detected = await _detector.DetectAsync(image, model, cancellationToken).ConfigureAwait(false);
-        IReadOnlyList<CartonBox> distinct = ContainmentFilter.Apply(detected, _vision.ContainmentThreshold);
+        long sackStart = stopwatch.ElapsedMilliseconds;
+        IReadOnlyList<CartonBox> sacks = await DetectSacksAsync(image, cancellationToken).ConfigureAwait(false);
+        long sackDetectMs = stopwatch.ElapsedMilliseconds - sackStart;
+        IReadOnlyList<CartonBox> cartons = ContainmentFilter.Apply(detected, _vision.ContainmentThreshold);
+        IReadOnlyList<CartonBox> distinct = SackOverlapFilter.Apply(cartons, sacks, _vision.SackCartonOverlapRatio);
+        if (!string.IsNullOrWhiteSpace(_vision.SackModel))
+        {
+            LogSacks(_logger, sacks.Count, cartons.Count - distinct.Count, sackDetectMs);
+        }
+
+        // karung ikut dihitung di gate: foto yang muatannya banyak karung tidak boleh tertolak karena karungnya
         string? failedGate = DetectionGate.Check(
-            distinct, image.Width, image.Height, _photo.MinCartonCount, _photo.MinCartonCoverage);
+            [.. distinct, .. sacks], image.Width, image.Height, _photo.MinCartonCount, _photo.MinCartonCoverage);
         if (failedGate is not null)
         {
             LogFastReject(_logger, failedGate, stopwatch.ElapsedMilliseconds, distinct.Count);
@@ -347,18 +362,24 @@ public sealed partial class CollectSkuHandler
             decodeMs,
             inspectMs - decodeMs,
             filterMs - inspectMs,
+            sackDetectMs,
             locateMs - filterMs,
             ocrMs - locateMs,
             resolveMs - ocrMs,
             front.Kept.Count,
+            sacks.Count,
             located.Length,
             texts.Count);
 
-        GridLayout layout = GridBuilder.Build([.. front.Kept.Select(c => c.Box)]);
-        // id kardus diurutkan dari kiri-atas agar mudah dibaca; restsOn ikut dipetakan ke id
-        int[] ids = new int[front.Kept.Count];
+        // objek layout: kardus lapisan depan (indeks 0..N-1, sama dengan readings), lalu blok karung
+        CartonBox[] objects = [.. front.Kept, .. sacks];
+        GridLayout layout = GridBuilder.Build([.. objects.Select(o => o.Box)]);
+        // grid tidak beraturan dinilai dari kardus saja: blok karung yang lebar selalu menumpu beberapa kardus
+        bool irregular = sacks.Count == 0 ? layout.IsIrregular : GridBuilder.Build([.. front.Kept.Select(c => c.Box)]).IsIrregular;
+        // id objek diurutkan dari kiri-atas agar mudah dibaca; restsOn ikut dipetakan ke id
+        int[] ids = new int[objects.Length];
         int nextId = 0;
-        foreach (int index in Enumerable.Range(0, front.Kept.Count)
+        foreach (int index in Enumerable.Range(0, objects.Length)
             .OrderBy(i => layout.Cartons[i].Cells[0].Row)
             .ThenBy(i => layout.Cartons[i].Cells[0].Column))
         {
@@ -366,17 +387,19 @@ public sealed partial class CollectSkuHandler
         }
 
         List<CellDto> cells = [];
-        for (int i = 0; i < front.Kept.Count; i++)
+        for (int i = 0; i < objects.Length; i++)
         {
-            CartonBox carton = front.Kept[i];
+            CartonBox box = objects[i];
+            bool isSack = i >= front.Kept.Count;
+            SkuReading reading = isSack ? new SkuReading(string.Empty, null, 0, ReadStatus.NotApplicable) : readings[i];
             CartonPlacement placement = layout.Cartons[i];
-            SkuReading reading = readings[i];
             int[] restsOn = [.. placement.RestsOn.Select(r => ids[r]).Order()];
             foreach (GridCell grid in placement.Cells)
             {
                 cells.Add(new CellDto
                 {
                     Id = ids[i],
+                    ObjectType = isSack ? ObjectType.Sack : ObjectType.Box,
                     Row = grid.Row,
                     Column = grid.Column,
                     Level = placement.Level,
@@ -384,9 +407,9 @@ public sealed partial class CollectSkuHandler
                     Sku = reading.Sku,
                     OcrText = reading.OcrText,
                     OcrConfidence = Math.Round(reading.Confidence, 4),
-                    DetectionConfidence = Math.Round(carton.Confidence, 4),
+                    DetectionConfidence = Math.Round(box.Confidence, 4),
                     ReadStatus = reading.Status,
-                    BoundingBox = ToDto(carton.Box),
+                    BoundingBox = ToDto(box.Box),
                 });
             }
         }
@@ -402,7 +425,7 @@ public sealed partial class CollectSkuHandler
             Cartons = [.. path.Select(i => cartonCells[ids[i]])],
         })];
         List<DistinctSkuDto> distinctSkus = BuildDistinct(cells);
-        List<string> warnings = BuildWarnings(front, layout, cells, majorityCorrected, partialCorrected);
+        List<string> warnings = BuildWarnings(front, irregular, layout.Paths.Truncated, cells, majorityCorrected, partialCorrected);
         long totalMs = stopwatch.ElapsedMilliseconds;
         LogResult(
             _logger,
@@ -442,6 +465,7 @@ public sealed partial class CollectSkuHandler
                 DecodeMs = decodeMs,
                 InspectMs = inspectMs - decodeMs,
                 DetectMs = filterMs - inspectMs,
+                SackDetectMs = sackDetectMs,
                 LabelLocateMs = locateMs - filterMs,
                 OcrMs = ocrMs - locateMs,
                 SkuResolveMs = resolveMs - ocrMs,
@@ -527,6 +551,21 @@ public sealed partial class CollectSkuHandler
 
         // Ada teks digit tapi tidak bisa dipastikan → UNKNOWN; tidak ada sama sekali → LABEL_NOT_VISIBLE.
         return fromLocated ?? fromLabel ?? fromBox ?? new SkuReading(SkuCodes.LabelNotVisible, null, 0, ReadStatus.LabelNotVisible);
+    }
+
+    /// <summary>
+    /// Blok karung dari <see cref="VisionOptions.SackModel"/>, tanpa kotak bersarang (fragmen di dalam blok lain).
+    /// Kosong jika model tidak diatur.
+    /// </summary>
+    private async Task<IReadOnlyList<CartonBox>> DetectSacksAsync(VisionImage image, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(_vision.SackModel))
+        {
+            return [];
+        }
+
+        IReadOnlyList<CartonBox> sacks = await _sackDetector.DetectAsync(image, cancellationToken).ConfigureAwait(false);
+        return ContainmentFilter.Apply(sacks, _vision.ContainmentThreshold);
     }
 
     /// <summary>
@@ -771,9 +810,10 @@ public sealed partial class CollectSkuHandler
         Y2 = (int)Math.Round(box.Y2),
     };
 
-    /// <summary>Jumlah kardus (id unik, bukan jumlah sel) per SKU.</summary>
+    /// <summary>Jumlah kardus (id unik, bukan jumlah sel) per SKU. Blok karung tidak dihitung.</summary>
     private static List<DistinctSkuDto> BuildDistinct(List<CellDto> cells) =>
         [.. cells
+            .Where(c => c.ObjectType == ObjectType.Box)
             .DistinctBy(c => c.Id)
             .GroupBy(c => c.Sku, StringComparer.Ordinal)
             .Select(g => new DistinctSkuDto { Sku = g.Key, Count = g.Count() })
@@ -781,7 +821,7 @@ public sealed partial class CollectSkuHandler
             .ThenBy(d => d.Sku, StringComparer.Ordinal)];
 
     private List<string> BuildWarnings(
-        FrontLayerResult front, GridLayout layout, List<CellDto> cells, bool majorityCorrected, bool partialCorrected)
+        FrontLayerResult front, bool irregular, bool pathsTruncated, List<CellDto> cells, bool majorityCorrected, bool partialCorrected)
     {
         List<string> warnings = [];
         if (front.Kept.Any(c => c.Confidence < _vision.LowConfidenceThreshold))
@@ -799,12 +839,12 @@ public sealed partial class CollectSkuHandler
             warnings.Add(CollectWarnings.LabelNotVisiblePresent);
         }
 
-        if (layout.IsIrregular)
+        if (irregular)
         {
             warnings.Add(CollectWarnings.IrregularGrid);
         }
 
-        if (layout.Paths.Truncated)
+        if (pathsTruncated)
         {
             warnings.Add(CollectWarnings.StackPathsTruncated);
         }
@@ -834,9 +874,25 @@ public sealed partial class CollectSkuHandler
 
     [LoggerMessage(
         Level = LogLevel.Information,
-        Message = "Collect SKU timing: decode {DecodeMs} ms, inspect {InspectMs} ms, detect {DetectMs} ms, label {LabelLocateMs} ms, ocr {OcrMs} ms, sku {SkuResolveMs} ms ({Cartons} kardus, {Labels} label, {Texts} teks)")]
+        Message = "Collect SKU timing: decode {DecodeMs} ms, inspect {InspectMs} ms, detect {DetectMs} ms (karung {SackDetectMs} ms), label {LabelLocateMs} ms, ocr {OcrMs} ms, sku {SkuResolveMs} ms ({Cartons} kardus, {Sacks} blok karung, {Labels} label, {Texts} teks)")]
     private static partial void LogTimings(
-        ILogger logger, long decodeMs, long inspectMs, long detectMs, long labelLocateMs, long ocrMs, long skuResolveMs, int cartons, int labels, int texts);
+        ILogger logger,
+        long decodeMs,
+        long inspectMs,
+        long detectMs,
+        long sackDetectMs,
+        long labelLocateMs,
+        long ocrMs,
+        long skuResolveMs,
+        int cartons,
+        int sacks,
+        int labels,
+        int texts);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        Message = "Deteksi karung: {Sacks} blok karung, {Removed} kotak kardus di dalam blok karung dibuang, {ElapsedMs} ms")]
+    private static partial void LogSacks(ILogger logger, int sacks, int removed, long elapsedMs);
 
     [LoggerMessage(
         Level = LogLevel.Information,

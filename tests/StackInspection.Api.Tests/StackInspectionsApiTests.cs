@@ -260,6 +260,76 @@ public sealed class StackInspectionsApiTests : IClassFixture<StackInspectionsApi
     }
 
     [Fact]
+    public async Task Preview_IncludesPhotoByDefault_AndCanBeTurnedOff()
+    {
+        using HttpClient client = _factory.CreateClient();
+
+        string withPhoto = await (await client.PostAsync("/api/v1/stack-inspections/preview", Upload(Jpeg))).Content.ReadAsStringAsync();
+        using MultipartFormDataContent form = Upload(Jpeg);
+        form.Add(new StringContent("false"), "includePhoto");
+        string withoutPhoto = await (await client.PostAsync("/api/v1/stack-inspections/preview", form)).Content.ReadAsStringAsync();
+
+        Assert.Contains(FakePreviewPhotoEncoder.DataUri, withPhoto, StringComparison.Ordinal);
+        Assert.DoesNotContain("<image", withoutPhoto, StringComparison.Ordinal);
+    }
+
+    private static MultipartFormDataContent WithPhotoForm(CollectSkuResponse collect, byte[]? image)
+    {
+        MultipartFormDataContent form = new() { { new StringContent(JsonSerializer.Serialize(collect, Json)), "collectResult" } };
+        if (image is not null)
+        {
+            ByteArrayContent file = new(image);
+            file.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
+            form.Add(file, "image", "foto.jpg");
+        }
+
+        return form;
+    }
+
+    [Fact]
+    public async Task PreviewFromResultWithPhoto_RendersPhotoUnderBoxes()
+    {
+        using HttpClient client = _factory.CreateClient();
+        CollectSkuResponse? collect = await (await client.PostAsync("/api/v1/stack-inspections/collect-sku", Upload(Jpeg)))
+            .Content.ReadFromJsonAsync<CollectSkuResponse>(Json);
+
+        using MultipartFormDataContent form = WithPhotoForm(collect!, Jpeg);
+        form.Add(new StringContent("2140"), "inputTokens");
+        using HttpResponseMessage response = await client.PostAsync("/api/v1/stack-inspections/preview-from-result-with-photo", form);
+        string html = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("attachment", response.Content.Headers.ContentDisposition?.DispositionType);
+        Assert.Contains(FakePreviewPhotoEncoder.DataUri, html, StringComparison.Ordinal);
+        Assert.Contains("<dt>Token input</dt><dd>2,140</dd>", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task PreviewFromResultWithPhoto_RejectsMissingOrMismatchedPhoto()
+    {
+        using HttpClient client = _factory.CreateClient();
+        CollectSkuResponse? collect = await (await client.PostAsync("/api/v1/stack-inspections/collect-sku", Upload(Jpeg)))
+            .Content.ReadFromJsonAsync<CollectSkuResponse>(Json);
+
+        using MultipartFormDataContent missing = WithPhotoForm(collect!, image: null);
+        using HttpResponseMessage noPhoto = await client.PostAsync("/api/v1/stack-inspections/preview-from-result-with-photo", missing);
+        // foto dari fixture berukuran imageWidth x imageHeight asli; collectResult mengaku lebih kecil
+        CollectSkuResponse resized = JsonSerializer.Deserialize<CollectSkuResponse>(
+            JsonSerializer.Serialize(collect, Json).Replace($"\"imageWidth\":{collect!.ImageWidth}", $"\"imageWidth\":{collect.ImageWidth + 1}", StringComparison.Ordinal),
+            Json)!;
+        using MultipartFormDataContent mismatch = WithPhotoForm(resized, Jpeg);
+        using HttpResponseMessage wrongSize = await client.PostAsync("/api/v1/stack-inspections/preview-from-result-with-photo", mismatch);
+        using MultipartFormDataContent badJson = new() { { new StringContent("{bukan json"), "collectResult" } };
+        using HttpResponseMessage invalid = await client.PostAsync("/api/v1/stack-inspections/preview-from-result-with-photo", badJson);
+
+        Assert.Equal(HttpStatusCode.BadRequest, noPhoto.StatusCode);
+        Assert.Contains("Foto asli wajib diisi", await noPhoto.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.BadRequest, wrongSize.StatusCode);
+        Assert.Contains("tidak sama dengan imageWidth x imageHeight", await wrongSize.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+    }
+
+    [Fact]
     public async Task Preview_WithMasterSkus_ReturnsHtmlWithScoreAndViolations()
     {
         using HttpClient client = _factory.CreateClient();
