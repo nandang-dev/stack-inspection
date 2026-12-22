@@ -28,6 +28,19 @@ public enum ReadStatus
     /// (bukan hasil baca OCR).
     /// </summary>
     InferredByAppearance,
+
+    /// <summary>Objek bukan kardus (blok karung): tidak punya label SKU, tidak dibaca OCR.</summary>
+    NotApplicable,
+}
+
+/// <summary>Jenis objek di grid: kardus (punya SKU) atau blok karung (tanpa SKU).</summary>
+public enum ObjectType
+{
+    /// <summary>Kardus. Nilai untuk semua hasil Collect SKU sebelum ada deteksi karung.</summary>
+    Box,
+
+    /// <summary>Satu blok karung yang menyambung (bukan per karung). Tanpa SKU dan tidak dinilai aturan tumpukan.</summary>
+    Sack,
 }
 
 /// <summary>Kotak dalam koordinat piksel foto asli.</summary>
@@ -47,7 +60,8 @@ public sealed record CartonBox(BoundingBox Box, double Confidence);
 
 /// <summary>
 /// Satu kardus beserta posisinya dan hasil baca SKU. <c>Row</c>/<c>Column</c> = sel grid tampilan kiri-atas;
-/// <c>Level</c>/<c>RestsOn</c> = posisi fisik (id kardus yang langsung ditumpu).
+/// <c>Level</c>/<c>RestsOn</c> = posisi fisik (id objek yang langsung ditumpu). <c>ObjectType</c> = kardus atau blok
+/// karung.
 /// </summary>
 public sealed record DetectedCell(
     int Row,
@@ -60,7 +74,8 @@ public sealed record DetectedCell(
     ReadStatus ReadStatus,
     BoundingBox Box,
     int Id,
-    IReadOnlyList<int> RestsOn);
+    IReadOnlyList<int> RestsOn,
+    ObjectType ObjectType = ObjectType.Box);
 
 /// <summary>Data master SKU yang dipakai aturan penilaian.</summary>
 public sealed record MasterSku(string Sku, string Name, int MaxStack, double Weight, SkuClass Class);

@@ -17,4 +17,10 @@ public sealed class StackPreviewRequest
     /// Jika diisi, halaman menampilkan skor dan pelanggaran (Analyze); jika kosong, hanya susunan dus.
     /// </summary>
     public string? MasterSkus { get; init; }
+
+    /// <summary>
+    /// Sertakan foto asli sebagai latar panel posisi di foto (default <c>true</c>). Foto diputar sesuai EXIF dan
+    /// diperkecil (<c>Preview:PhotoMaxSide</c>) lalu disisipkan ke file HTML; <c>false</c> = hanya kotak.
+    /// </summary>
+    public bool IncludePhoto { get; init; } = true;
 }

@@ -235,6 +235,32 @@ public sealed class VisionOptions
     /// </summary>
     [Range(0.0, 1.0)]
     public double ContainmentThreshold { get; set; } = 0.8;
+
+    /// <summary>
+    /// Nama subfolder model deteksi karung di <see cref="ModelsDirectory"/> (mis. <c>sack-v2</c>, Carton Trainer,
+    /// PLAN-sack-detection.md). Satu kotak = satu blok karung yang menyambung. Blok karung masuk <c>cells</c> dengan
+    /// <c>objectType</c> <c>Sack</c>, ikut relasi tumpuan, tidak dibaca OCR, dan tidak dinilai Analyze. Model ini tidak
+    /// muncul di daftar model kardus. Kosong = nonaktif (perilaku sama seperti sebelum ada deteksi karung).
+    /// </summary>
+    public string SackModel { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Skor minimal blok karung (objectness × skor kelas). 0,3 dipilih dari evaluasi golden sack-golden-v1: IoU area
+    /// median 0,75, tanpa deteksi palsu di foto tanpa karung (0,5 terlalu banyak melewatkan karung).
+    /// </summary>
+    [Range(0.05, 1.0)]
+    public double SackConfidence { get; set; } = 0.3;
+
+    /// <summary>Ambang IoU NMS deteksi karung.</summary>
+    [Range(0.05, 1.0)]
+    public double SackIouThreshold { get; set; } = 0.5;
+
+    /// <summary>
+    /// Kotak kardus yang luasnya ≥ rasio ini berada di dalam satu blok karung dibuang sebelum OCR (model kardus kadang
+    /// mendeteksi tumpukan karung sebagai kardus). 0 = nonaktif.
+    /// </summary>
+    [Range(0.0, 1.0)]
+    public double SackCartonOverlapRatio { get; set; } = 0.7;
 }
 
 /// <summary>Satu scan baca ulang OCR (lihat <see cref="VisionOptions.OcrRetryScans"/>).</summary>
@@ -326,6 +352,23 @@ public sealed class FrontLayerOptions
     /// <summary>Kotak teratas tumpukan yang tingginya &lt; rasio ini × kardus di bawahnya dianggap lapisan belakang (0 = nonaktif).</summary>
     [Range(0.0, 1.0)]
     public double MinTopHeightRatio { get; set; } = 0.55;
+}
+
+/// <summary>Halaman HTML Preview (section <c>Preview</c>).</summary>
+public sealed class PreviewOptions
+{
+    public const string SectionName = "Preview";
+
+    /// <summary>
+    /// Sisi terpanjang foto yang disisipkan ke halaman Preview (px). Foto diperkecil agar file HTML tetap ringan;
+    /// kotak di atasnya tetap memakai koordinat foto asli.
+    /// </summary>
+    [Range(320, 8000)]
+    public int PhotoMaxSide { get; set; } = 1600;
+
+    /// <summary>Kualitas JPEG foto di halaman Preview (30–100).</summary>
+    [Range(30, 100)]
+    public int PhotoJpegQuality { get; set; } = 80;
 }
 
 /// <summary>Batas upload (section <c>Upload</c>).</summary>

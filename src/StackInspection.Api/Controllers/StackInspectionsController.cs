@@ -1,13 +1,16 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Net.Http.Headers;
 using StackInspection.Api.Contracts;
 using StackInspection.Api.Errors;
 using StackInspection.Api.Rendering;
 using StackInspection.Api.Swagger;
+using StackInspection.Application.Abstractions;
 using StackInspection.Application.Analyze;
 using StackInspection.Application.CollectSku;
+using StackInspection.Application.Configuration;
 using StackInspection.Application.Contracts;
 using StackInspection.Application.Exceptions;
 using Swashbuckle.AspNetCore.Filters;
@@ -24,12 +27,25 @@ public sealed class StackInspectionsController : ControllerBase
 
     private readonly CollectSkuHandler _collect;
     private readonly AnalyzeStackHandler _analyze;
+    private readonly IPreviewPhotoEncoder _photo;
+    private readonly UploadOptions _upload;
+    private readonly JsonSerializerOptions _json;
 
     /// <summary>Membuat controller.</summary>
-    public StackInspectionsController(CollectSkuHandler collect, AnalyzeStackHandler analyze)
+    public StackInspectionsController(
+        CollectSkuHandler collect,
+        AnalyzeStackHandler analyze,
+        IPreviewPhotoEncoder photo,
+        IOptions<UploadOptions> upload,
+        IOptions<JsonOptions> json)
     {
+        ArgumentNullException.ThrowIfNull(upload);
+        ArgumentNullException.ThrowIfNull(json);
         _collect = collect;
         _analyze = analyze;
+        _photo = photo;
+        _upload = upload.Value;
+        _json = json.Value.JsonSerializerOptions;
     }
 
     /// <summary>Collect SKU: deteksi kardus lapisan depan, baca SKU, dan susun baris/kolom.</summary>
@@ -104,14 +120,16 @@ public sealed class StackInspectionsController : ControllerBase
     /// Untuk melihat hasil deteksi dan penilaian secara visual (QA, demo, pengecekan tim UI) tanpa membangun UI.
     /// Halaman berisi: ringkasan (skor, jumlah dus, grid, waktu proses, warning), <b>render grid</b> persis seperti
     /// yang akan digambar UI dari <c>cells</c> (sel ber-<c>id</c> sama digabung, dus melanggar diberi tanda merah),
-    /// <b>posisi dus di foto</b> (SVG koordinat asli + garis <c>restsOn</c>), legenda SKU, tabel pelanggaran, dan
+    /// <b>posisi dus di foto</b> (SVG koordinat asli + garis <c>restsOn</c>, di atas foto asli jika <c>includePhoto</c>
+    /// tidak <c>false</c>: diputar sesuai EXIF, diperkecil ke <c>Preview:PhotoMaxSide</c> px, JPEG, dengan tombol
+    /// sembunyikan foto dan slider transparansi kotak), legenda SKU, tabel pelanggaran, dan
     /// jalur tumpukan. Arahkan kursor ke dus/baris tabel/jalur untuk menyorot dus yang sama di semua panel.
     /// <br/>Response dikirim sebagai lampiran (<c>Content-Disposition: attachment</c>): di Swagger klik
     /// <b>Download file</b> pada hasil Execute lalu buka file <c>.html</c>-nya di browser.
     /// <br/>Error tetap JSON seperti Collect SKU: 400 (file/model/masterSkus tidak valid) dan 422
     /// (<c>PHOTO_NOT_INSPECTABLE</c>).
     /// </remarks>
-    /// <param name="request">Foto, candidateSkus, model, dan masterSkus (JSON array, opsional).</param>
+    /// <param name="request">Foto, candidateSkus, model, masterSkus (JSON array, opsional), dan includePhoto (default true).</param>
     /// <param name="cancellationToken">Token pembatalan.</param>
     /// <response code="200">
     /// Halaman HTML mandiri (<c>text/html; charset=utf-8</c>, lampiran <c>stack-preview-{inspectionId}.html</c>,
@@ -151,7 +169,9 @@ public sealed class StackInspectionsController : ControllerBase
         AnalyzeStackResponse? analyze = masters.Count == 0
             ? null
             : _analyze.Handle(new AnalyzeStackRequest { CollectResult = collect, MasterSkus = masters });
-        return HtmlAttachment(collect, analyze);
+        // foto sudah lolos decode di Collect SKU; dipanggil setelahnya agar error foto tetap dari Collect SKU
+        string? photo = request.IncludePhoto ? _photo.Encode(data).DataUri : null;
+        return HtmlAttachment(collect, analyze, photo: photo);
     }
 
     /// <summary>Preview dari hasil: render response Collect SKU yang sudah ada (mis. output LLM) tanpa foto.</summary>
@@ -168,7 +188,8 @@ public sealed class StackInspectionsController : ControllerBase
     /// <c>boundingBox</c> valid di dalam foto. Semua kesalahan dilaporkan sekaligus di 400.
     /// <br/>Response dikirim sebagai lampiran (<c>Content-Disposition: attachment</c>): di Swagger klik
     /// <b>Download file</b> pada hasil Execute lalu buka file <c>.html</c>-nya di browser. Panel foto hanya
-    /// menampilkan kotak dus (foto asli tidak dikirim).
+    /// menampilkan kotak dus (foto asli tidak dikirim); untuk menyertakan foto pakai
+    /// <c>POST preview-from-result-with-photo</c>.
     /// </remarks>
     /// <param name="collectResult">Response Collect SKU (atau output LLM berskema sama) apa adanya.</param>
     /// <param name="request">Master SKU (opsional) dan pemakaian token LLM (opsional).</param>
@@ -201,14 +222,102 @@ public sealed class StackInspectionsController : ControllerBase
         return HtmlAttachment(collectResult, analyze, request.ToTokenUsage());
     }
 
-    private ContentResult HtmlAttachment(CollectSkuResponse collect, AnalyzeStackResponse? analyze, TokenUsageDto? tokenUsage = null)
+    /// <summary>Preview dari hasil + foto asli: sama seperti Preview dari hasil, dengan foto di bawah kotak.</summary>
+    /// <remarks>
+    /// Versi <c>multipart/form-data</c> dari <c>POST preview-from-result</c> (endpoint itu menerima body JSON sehingga
+    /// tidak bisa membawa file). Field form: <c>collectResult</c> (response Collect SKU / output LLM apa adanya,
+    /// sebagai JSON string), <c>image</c> (foto asli), dan opsional <c>masterSkus</c>, <c>inputTokens</c>,
+    /// <c>outputTokens</c>. Validasi <c>collectResult</c> sama persis dengan Preview dari hasil, ditambah: foto wajib,
+    /// maksimal <c>Upload:MaxFileSizeMb</c>, bisa dibaca, dan ukurannya setelah orientasi EXIF sama dengan
+    /// <c>imageWidth</c> x <c>imageHeight</c> (supaya kotak pas di foto). Tidak ada proses deteksi: foto hanya
+    /// diperkecil ke <c>Preview:PhotoMaxSide</c> px dan disisipkan ke halaman.
+    /// </remarks>
+    /// <param name="request">collectResult (JSON string), image, dan opsional masterSkus/inputTokens/outputTokens.</param>
+    /// <param name="cancellationToken">Token pembatalan.</param>
+    /// <response code="200">
+    /// Halaman HTML mandiri (<c>text/html; charset=utf-8</c>, lampiran <c>stack-preview-{inspectionId}.html</c>), sama
+    /// seperti Preview dari hasil, dengan foto asli sebagai latar panel posisi di foto (tombol sembunyikan foto dan
+    /// slider transparansi kotak).
+    /// </response>
+    /// <response code="400">
+    /// <c>collectResult</c> kosong/bukan JSON/tidak konsisten, foto kosong/terlalu besar/tidak bisa dibaca/ukurannya
+    /// berbeda dengan <c>imageWidth</c> x <c>imageHeight</c>, <c>masterSkus</c> tidak valid, atau token negatif.
+    /// </response>
+    [HttpPost("preview-from-result-with-photo")]
+    [Consumes("multipart/form-data")]
+    [Produces("text/html", "application/json")]
+    [RequestSizeLimit(100 * 1024 * 1024)]
+    [ProducesResponseType(typeof(string), StatusCodes.Status200OK, "text/html")]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest, "application/json")]
+    public async Task<ContentResult> PreviewFromResultWithPhoto(
+        [FromForm] StackPreviewFromResultWithPhotoRequest request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        List<MasterSkuDto> masters = ParseMasterSkus(request.MasterSkus);
+        CollectSkuResponse collect = ParseCollectResult(request.CollectResult);
+        AnalyzeStackHandler.ValidateCollectResult(collect);
+        if (request.Image is null || request.Image.Length == 0)
+        {
+            throw new RequestValidationException("image", "Foto asli wajib diisi.");
+        }
+
+        if (request.Image.Length > _upload.MaxFileSizeBytes)
+        {
+            throw new RequestValidationException("image", $"Ukuran foto melebihi {_upload.MaxFileSizeMb} MB.");
+        }
+
+        using MemoryStream buffer = new();
+        await request.Image.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
+        PreviewPhoto photo;
+        try
+        {
+            photo = _photo.Encode(buffer.ToArray());
+        }
+        catch (InvalidImageException e)
+        {
+            throw new RequestValidationException("image", e.Message);
+        }
+
+        if (photo.Width != collect.ImageWidth || photo.Height != collect.ImageHeight)
+        {
+            throw new RequestValidationException(
+                "image",
+                $"Ukuran foto {photo.Width} x {photo.Height} tidak sama dengan imageWidth x imageHeight di collectResult ({collect.ImageWidth} x {collect.ImageHeight}).");
+        }
+
+        AnalyzeStackResponse? analyze = masters.Count == 0
+            ? null
+            : _analyze.Handle(new AnalyzeStackRequest { CollectResult = collect, MasterSkus = masters });
+        return HtmlAttachment(collect, analyze, request.ToTokenUsage(), photo.DataUri);
+    }
+
+    private CollectSkuResponse ParseCollectResult(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            throw new RequestValidationException("collectResult", "collectResult wajib diisi (response Collect SKU sebagai JSON).");
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<CollectSkuResponse>(json, _json)
+                ?? throw new RequestValidationException("collectResult", "collectResult wajib diisi (response Collect SKU sebagai JSON).");
+        }
+        catch (JsonException e)
+        {
+            throw new RequestValidationException("collectResult", $"collectResult bukan JSON response Collect SKU yang valid: {e.Message}");
+        }
+    }
+
+    private ContentResult HtmlAttachment(
+        CollectSkuResponse collect, AnalyzeStackResponse? analyze, TokenUsageDto? tokenUsage = null, string? photo = null)
     {
         // attachment: Swagger UI menampilkan tombol "Download file" (HTML tidak dirender di Swagger)
         Response.Headers.ContentDisposition = new ContentDispositionHeaderValue("attachment")
         {
             FileName = $"stack-preview-{collect.InspectionId:N}.html",
         }.ToString();
-        return Content(StackLayoutHtmlRenderer.Render(collect, analyze, tokenUsage), "text/html; charset=utf-8");
+        return Content(StackLayoutHtmlRenderer.Render(collect, analyze, tokenUsage, photo), "text/html; charset=utf-8");
     }
 
     private static List<MasterSkuDto> ParseMasterSkus(string? json)

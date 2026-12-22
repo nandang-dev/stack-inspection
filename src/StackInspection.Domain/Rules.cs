@@ -12,7 +12,10 @@ public enum ViolationType
 /// <summary>Pelanggaran pada satu sel.</summary>
 public sealed record Violation(ViolationType Type, DetectedCell Cell, string Message);
 
-/// <summary>Data yang dibaca oleh semua aturan. Satu <see cref="DetectedCell"/> = satu kardus (id unik).</summary>
+/// <summary>
+/// Data yang dibaca oleh semua aturan. Satu <see cref="DetectedCell"/> = satu objek (id unik): kardus, atau blok karung
+/// yang tidak dinilai aturan mana pun tetapi tetap menjadi bagian jalur tumpuan.
+/// </summary>
 public sealed class StackEvaluationContext
 {
     private readonly Dictionary<int, DetectedCell> _byId;
@@ -29,9 +32,12 @@ public sealed class StackEvaluationContext
 
     public IReadOnlyDictionary<string, MasterSku> Master { get; }
 
-    /// <summary>Sel yang SKU-nya dikenal master (dievaluasi oleh aturan maxStack dan kelas).</summary>
+    /// <summary>Kardus yang SKU-nya dikenal master (dievaluasi oleh aturan maxStack dan kelas).</summary>
     public bool IsEvaluable(DetectedCell cell) =>
-        cell.ReadStatus != ReadStatus.LabelNotVisible && Master.ContainsKey(cell.Sku);
+        IsCarton(cell) && cell.ReadStatus != ReadStatus.LabelNotVisible && Master.ContainsKey(cell.Sku);
+
+    /// <summary>Objek berupa kardus (bukan blok karung). Hanya kardus yang dinilai.</summary>
+    public static bool IsCarton(DetectedCell cell) => cell?.ObjectType == ObjectType.Box;
 
     /// <summary>Kardus yang langsung ditumpu <paramref name="cell"/>.</summary>
     public IEnumerable<DetectedCell> Supports(DetectedCell cell)
@@ -69,14 +75,16 @@ public interface IStackRule
     IEnumerable<Violation> Evaluate(StackEvaluationContext context);
 }
 
-/// <summary>SKU "UNKNOWN" atau tidak ada di master: tidak dievaluasi aturan lain, dihitung gagal.</summary>
+/// <summary>SKU "UNKNOWN" atau tidak ada di master: tidak dievaluasi aturan lain, dihitung gagal. Blok karung dilewati.</summary>
 public sealed class UnknownSkuRule : IStackRule
 {
     public IEnumerable<Violation> Evaluate(StackEvaluationContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
         return context.Cells
-            .Where(c => c.ReadStatus != ReadStatus.LabelNotVisible && !context.Master.ContainsKey(c.Sku))
+            .Where(c => StackEvaluationContext.IsCarton(c)
+                && c.ReadStatus != ReadStatus.LabelNotVisible
+                && !context.Master.ContainsKey(c.Sku))
             .Select(c => new Violation(
                 ViolationType.UnknownSku,
                 c,
@@ -84,14 +92,14 @@ public sealed class UnknownSkuRule : IStackRule
     }
 }
 
-/// <summary>Label SKU tidak menghadap kamera: dihitung gagal.</summary>
+/// <summary>Label SKU tidak menghadap kamera: dihitung gagal. Blok karung dilewati.</summary>
 public sealed class LabelNotVisibleRule : IStackRule
 {
     public IEnumerable<Violation> Evaluate(StackEvaluationContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
         return context.Cells
-            .Where(c => c.ReadStatus == ReadStatus.LabelNotVisible)
+            .Where(c => StackEvaluationContext.IsCarton(c) && c.ReadStatus == ReadStatus.LabelNotVisible)
             .Select(c => new Violation(
                 ViolationType.LabelNotVisible,
                 c,

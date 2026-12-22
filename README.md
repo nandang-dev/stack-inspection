@@ -11,8 +11,17 @@ API untuk menilai kualitas tumpukan kardus di truk/kontainer dari sebuah foto (b
    `MAX_STACK_EXCEEDED`, `CLASS_POSITION_INVALID`) dan skor.
 4. `POST /api/v1/stack-inspections/preview` — Collect SKU + Analyze sekaligus, hasilnya **halaman HTML** simulasi
    render susunan dus (grid seperti UI, posisi dus di foto + garis tumpuan, skor, pelanggaran, jalur tumpukan).
-   Form sama dengan Collect SKU ditambah `masterSkus` (JSON array, opsional; kosong = tanpa skor). Untuk QA/demo;
-   error tetap JSON (400/422).
+   Form sama dengan Collect SKU ditambah `masterSkus` (JSON array, opsional; kosong = tanpa skor) dan `includePhoto`
+   (default `true`: foto asli jadi latar panel **Posisi di foto**, dengan tombol sembunyikan foto dan slider
+   transparansi kotak). Untuk QA/demo; error tetap JSON (400/422).
+5. `POST /api/v1/stack-inspections/preview-from-result` (body JSON = response Collect SKU / output LLM, tanpa foto) dan
+   `POST /api/v1/stack-inspections/preview-from-result-with-photo` (multipart: `collectResult` JSON string + `image`,
+   opsional `masterSkus`/`inputTokens`/`outputTokens`; ukuran foto setelah orientasi EXIF harus sama dengan
+   `imageWidth` x `imageHeight`).
+
+Foto di halaman Preview diputar sesuai EXIF (sama seperti deteksi), diperkecil ke `Preview:PhotoMaxSide` (1600 px)
+dan disimpan sebagai JPEG `Preview:PhotoJpegQuality` (80) di dalam file HTML (±200–400 KB): file tetap mandiri,
+tetapi siapa pun yang menerima file preview juga melihat fotonya.
 
 Swagger UI: `/swagger` (aktif jika `Swagger:Enabled = true`). Health check: `/health`.
 
@@ -94,6 +103,9 @@ tidak di-commit) cukup untuk development. Vision asli diuji di Linux (Docker) da
 | `Vision:OcrMaxUpscale` | `3.0` | Batas perbesaran area label |
 | `Vision:OcrBoxScoreThreshold` | `0.5` | Skor minimal kotak teks hasil deteksi pada tahap 1b (tahap 1 tetap default PaddleOCR 0,7); lebih rendah = lebih sensitif |
 | `Vision:ContainmentThreshold` | 0.8 | Kotak yang ≥80% luasnya berada di dalam kotak lain dibuang sebagai duplikat (0 = nonaktif) |
+| `Vision:SackModel` | `""` | Folder model detektor blok karung di `ModelsDirectory` (mis. `sack-v2`). Kosong = deteksi karung nonaktif, semua cell `objectType` `Box` |
+| `Vision:SackConfidence` / `SackIouThreshold` | 0.3 / 0.5 | Ambang skor dan NMS detektor karung (ambang model card diabaikan; 0.3 = ambang gate evaluasi sack-v2) |
+| `Vision:SackCartonOverlapRatio` | 0.7 | Kotak kardus yang ≥70% luasnya di dalam blok karung dibuang (motif karung terbaca sebagai kardus); 0 = nonaktif |
 | `Vision:MajorityMinCount` / `MajorityDominance` / `MajorityMaxDistance` | 3 / 3 / 2 | Hanya jika `candidateSkus` kosong: hasil baca yang selisih ≤2 digit dari SKU yang muncul ≥3× dan ≥3× lebih sering dikoreksi ke SKU itu (`Corrected`, warning `SKU_CORRECTED_BY_MAJORITY`). Risiko diterima: varian produk asli yang beda ≤2 digit dan kalah jumlah ikut dikoreksi. `MajorityMinCount` 0 = nonaktif |
 | `Vision:MajorityMaxConfidence` | 0.97 | Hasil baca langsung (`Matched`) dengan keyakinan OCR ≥ nilai ini tidak dikoreksi mayoritas (varian produk asli berlabel jelas dipertahankan). Kalibrasi dari persen keyakinan di Preview. 1 = semua boleh dikoreksi |
 | `Vision:MajorityAppearanceMaxDistance` | 3 | Salah baca sampai beda 3 digit tetap dikoreksi ke SKU mayoritas jika tampilan kardusnya mirip ≥ `AppearanceMinSimilarity` dengan kardus SKU mayoritas. 0 = nonaktif |
@@ -160,6 +172,12 @@ Recognizer teks (`Vision:LabelRecognizerModel`): `ppocr-rec-v4/ch_PP-OCRv4_rec_i
 Model **bukan buatan kita**: PP-OCRv4 rec dari PaddleOCR (Baidu), lisensi Apache-2.0, diambil dari paket Python
 `rapidocr-onnxruntime` 1.4.4 (`site-packages/rapidocr_onnxruntime/models/`). Daftar karakter dibaca dari metadata
 model. Input `[N,3,48,W]` BGR (x/255 − 0.5)/0.5, output `[N,T,6625]` CTC (indeks 0 = blank).
+
+Detektor karung: salin `carton-trainer/registry/models/sack-vN/` (`.onnx` + `model-card.json`) ke
+`<ModelsDirectory>/sack-vN/` dan set `Vision:SackModel`. YOLOX 1 kelas, format sama dengan model kardus. Satu kotak =
+satu **blok** karung (bukan per karung). Blok karung jadi cell `objectType` `Sack` (`sku` kosong, `readStatus`
+`NotApplicable`): tidak dibaca OCR, tidak masuk `distinctSkus`/`skuSummary`, tidak dinilai Analyze, tetapi ikut
+`restsOn`/`stacks` dan dihitung di gate deteksi. Ukuran blok = `boundingBox` dalam px foto (tinggi cm dihitung tim scoring).
 
 Label locator: salin `carton-trainer/registry/models/label-loc-vN/` (`.onnx` + `model-card.json`) ke
 `<ModelsDirectory>/label-loc-vN/` dan set `Vision:LabelLocatorModel`. Folder dengan nama itu (atau model card `task`

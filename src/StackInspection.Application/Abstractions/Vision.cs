@@ -70,6 +70,29 @@ public interface ICartonDetector
     Task<IReadOnlyList<CartonBox>> DetectAsync(VisionImage image, DetectionModel model, CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// Mendeteksi blok karung (satu kotak = satu blok karung yang menyambung) dengan model <c>Vision:SackModel</c>.
+/// Mengembalikan daftar kosong jika model tidak diatur.
+/// </summary>
+/// <summary>
+/// Foto untuk halaman Preview: JPEG yang sudah diputar sesuai EXIF dan diperkecil, sebagai data URI.
+/// <paramref name="Width"/>/<paramref name="Height"/> = ukuran foto asli setelah orientasi EXIF (sama dengan
+/// <c>imageWidth</c>/<c>imageHeight</c> Collect SKU), bukan ukuran foto yang diperkecil.
+/// </summary>
+public sealed record PreviewPhoto(string DataUri, int Width, int Height);
+
+/// <summary>Menyiapkan foto upload untuk disisipkan ke halaman Preview.</summary>
+public interface IPreviewPhotoEncoder
+{
+    /// <exception cref="Exceptions.InvalidImageException">Gambar tidak bisa dibaca.</exception>
+    PreviewPhoto Encode(ReadOnlyMemory<byte> data);
+}
+
+public interface ISackDetector
+{
+    Task<IReadOnlyList<CartonBox>> DetectAsync(VisionImage image, CancellationToken cancellationToken);
+}
+
 /// <summary>Satu potongan teks hasil OCR. <paramref name="Box"/> = posisi teks di foto (null jika tidak diketahui).</summary>
 public sealed record OcrText(string Text, double Confidence, BoundingBox? Box = null);
 

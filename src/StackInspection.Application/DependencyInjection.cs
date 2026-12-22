@@ -21,6 +21,8 @@ public static class DependencyInjection
             .ValidateDataAnnotations().ValidateOnStart();
         services.AddOptions<UploadOptions>().Bind(configuration.GetSection(UploadOptions.SectionName))
             .ValidateDataAnnotations().ValidateOnStart();
+        services.AddOptions<PreviewOptions>().Bind(configuration.GetSection(PreviewOptions.SectionName))
+            .ValidateDataAnnotations().ValidateOnStart();
 
         services.AddSingleton(StackScoringService.CreateDefault());
         services.AddSingleton<IPhotoInspectabilityCheck, ResolutionCheck>();

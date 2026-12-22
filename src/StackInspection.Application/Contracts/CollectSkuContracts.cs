@@ -19,11 +19,21 @@ public sealed class BoundingBoxDto
 }
 
 /// <summary>
-/// Satu sel grid tampilan yang ditempati kardus lapisan depan. Kardus besar/lebar menempati beberapa sel dan
-/// muncul beberapa kali dengan isi dan <c>id</c> yang sama.
+/// Satu sel grid tampilan yang ditempati kardus lapisan depan atau blok karung (<c>objectType</c>). Objek besar/lebar
+/// menempati beberapa sel dan muncul beberapa kali dengan isi dan <c>id</c> yang sama.
 /// </summary>
 public class CellDto
 {
+    /// <summary>
+    /// Jenis objek: <c>Box</c> = kardus, <c>Sack</c> = satu blok karung yang menyambung (bukan per karung). Blok karung
+    /// tidak punya SKU (<c>sku</c> kosong, <c>readStatus</c> <c>NotApplicable</c>), tidak dinilai Analyze, tetapi ikut
+    /// relasi tumpuan: kardus di atas karung punya <c>restsOn</c> berisi id karung, dan sebaliknya. Dimensi karung di
+    /// foto = <c>boundingBox</c> (piksel), dengan <c>imageWidth</c>/<c>imageHeight</c> sebagai acuan. Catatan: kotak
+    /// karung yang menyebar ke dalam truk ikut memuat permukaan atasnya, sehingga tingginya cenderung lebih besar dari
+    /// tinggi tumpukan sebenarnya. Hasil versi lama tanpa field ini dianggap <c>Box</c>.
+    /// </summary>
+    public ObjectType ObjectType { get; init; } = ObjectType.Box;
+
     /// <summary>
     /// ID kardus (0..N-1, urut dari kiri-atas). Entri dengan <c>id</c> sama = kardus yang sama.
     /// Selalu diisi oleh Collect SKU; <c>null</c> hanya pada hasil versi lama (ditolak Analyze).
@@ -45,7 +55,7 @@ public class CellDto
     /// </summary>
     public IReadOnlyList<int>? RestsOn { get; init; }
 
-    /// <summary>Kode SKU 8 digit, atau <c>UNKNOWN</c> / <c>LABEL_NOT_VISIBLE</c>.</summary>
+    /// <summary>Kode SKU 8 digit, atau <c>UNKNOWN</c> / <c>LABEL_NOT_VISIBLE</c>; kosong untuk blok karung.</summary>
     public string Sku { get; init; } = string.Empty;
 
     /// <summary>Teks mentah hasil OCR; <c>null</c> jika label tidak terlihat.</summary>
@@ -62,11 +72,12 @@ public class CellDto
 
     /// <summary>
     /// Status baca: <c>Matched</c>, <c>Corrected</c>, <c>Unknown</c>, <c>LabelNotVisible</c>,
-    /// <c>InferredByAppearance</c> (SKU dari kardus lain yang tampilannya sangat mirip, bukan hasil OCR).
+    /// <c>InferredByAppearance</c> (SKU dari kardus lain yang tampilannya sangat mirip, bukan hasil OCR),
+    /// <c>NotApplicable</c> (blok karung, tidak punya label).
     /// </summary>
     public ReadStatus ReadStatus { get; init; }
 
-    /// <summary>Kotak kardus.</summary>
+    /// <summary>Kotak kardus atau blok karung (piksel foto asli).</summary>
     public BoundingBoxDto BoundingBox { get; init; } = new();
 }
 
@@ -210,8 +221,14 @@ public sealed class CollectSkuTimingsDto
     /// <summary>Photo gate: resolusi, fast-reject classifier, cek stempel kamera.</summary>
     public long InspectMs { get; init; }
 
-    /// <summary>Deteksi kardus + filter kotak bersarang, gate hasil deteksi, dan filter lapisan depan.</summary>
+    /// <summary>Deteksi kardus + deteksi karung (lihat <c>SackDetectMs</c>) + filter kotak bersarang, gate hasil deteksi, dan filter lapisan depan.</summary>
     public long DetectMs { get; init; }
+
+    /// <summary>
+    /// Deteksi blok karung (0 jika <c>Vision:SackModel</c> kosong). Sudah termasuk di dalam <c>DetectMs</c>; dipisah agar
+    /// biaya model karung terlihat.
+    /// </summary>
+    public long SackDetectMs { get; init; }
 
     /// <summary>Label locator: mencari kotak label nomor SKU di setiap kardus (0 jika <c>Vision:LabelLocatorModel</c> kosong).</summary>
     public long LabelLocateMs { get; init; }

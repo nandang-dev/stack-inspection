@@ -43,6 +43,32 @@ public class AnalyzeStackHandlerTests
     }
 
     [Fact]
+    public void SackBlock_IsInStacksButNotScoredOrSummarized()
+    {
+        BoundingBoxDto Box(int x1, int y1, int x2, int y2) => new() { X1 = x1, Y1 = y1, X2 = x2, Y2 = y2 };
+        CollectSkuResponse collect = new()
+        {
+            InspectionId = Guid.NewGuid(),
+            Cells =
+            [
+                new() { Id = 0, ObjectType = ObjectType.Sack, Row = 0, Column = 0, Level = 1, RestsOn = [1, 2], Sku = string.Empty, ReadStatus = ReadStatus.NotApplicable, BoundingBox = Box(0, 0, 200, 80) },
+                new() { Id = 0, ObjectType = ObjectType.Sack, Row = 0, Column = 1, Level = 1, RestsOn = [1, 2], Sku = string.Empty, ReadStatus = ReadStatus.NotApplicable, BoundingBox = Box(0, 0, 200, 80) },
+                new() { Id = 1, Row = 1, Column = 0, Level = 0, RestsOn = [], Sku = "68140913", ReadStatus = ReadStatus.Matched, BoundingBox = Box(0, 85, 95, 160) },
+                new() { Id = 2, Row = 1, Column = 1, Level = 0, RestsOn = [], Sku = "68140913", ReadStatus = ReadStatus.Matched, BoundingBox = Box(100, 85, 195, 160) },
+            ],
+        };
+
+        AnalyzeStackResponse result = Handler.Handle(new AnalyzeStackRequest { CollectResult = collect, MasterSkus = Master });
+
+        // karung tanpa SKU tidak memicu UnknownSku / LabelNotVisible dan tidak menambah skor maksimal
+        Assert.Equal((2, 2, 100.0), (result.TotalScore, result.MaxPossibleScore, result.PercentageScore));
+        Assert.Empty(result.Violations);
+        Assert.Equal(["68140913"], result.SkuSummary.Select(s => s.Sku));
+        Assert.Equal(2, result.Stacks.Count);
+        Assert.All(result.Stacks, s => Assert.Equal((2, ObjectType.Sack), (s.Height, s.Cartons[^1].ObjectType)));
+    }
+
+    [Fact]
     public void ReferenceGrid_ScoreAndSummaries()
     {
         CollectSkuResponse collect = ReferenceCollect();

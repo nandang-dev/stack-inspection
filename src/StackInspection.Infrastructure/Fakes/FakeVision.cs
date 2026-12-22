@@ -37,6 +37,9 @@ public sealed class FakeVisionFixture
 
     public IReadOnlyList<FakeCarton> Cartons { get; init; } = [];
 
+    /// <summary>Blok karung (hanya kotak dan confidence yang dipakai).</summary>
+    public IReadOnlyList<FakeCarton> Sacks { get; init; } = [];
+
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
     public static FakeVisionFixture Load(string path)
@@ -78,11 +81,30 @@ public sealed class FakeImageDecoder(FakeVisionFixtureProvider provider) : IImag
         new FakeVisionImage(provider.Fixture.ImageWidth, provider.Fixture.ImageHeight);
 }
 
+/// <summary>Foto Preview palsu: PNG 1x1, ukuran asli dari fixture.</summary>
+public sealed class FakePreviewPhotoEncoder(FakeVisionFixtureProvider provider) : IPreviewPhotoEncoder
+{
+    public const string DataUri =
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+    public PreviewPhoto Encode(ReadOnlyMemory<byte> data) =>
+        new(DataUri, provider.Fixture.ImageWidth, provider.Fixture.ImageHeight);
+}
+
 /// <summary>Mengembalikan kardus dari fixture (model apa pun).</summary>
 public sealed class FakeCartonDetector(FakeVisionFixtureProvider provider) : ICartonDetector
 {
     public Task<IReadOnlyList<CartonBox>> DetectAsync(VisionImage image, DetectionModel model, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<CartonBox>>([.. provider.Fixture.Cartons.Select(c => new CartonBox(c.ToBox(), c.Confidence))]);
+}
+
+/// <summary>Mengembalikan blok karung dari fixture jika <c>Vision:SackModel</c> diatur, selain itu kosong.</summary>
+public sealed class FakeSackDetector(FakeVisionFixtureProvider provider, IOptions<VisionOptions> options) : ISackDetector
+{
+    public Task<IReadOnlyList<CartonBox>> DetectAsync(VisionImage image, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<CartonBox>>(string.IsNullOrWhiteSpace(options.Value.SackModel)
+            ? []
+            : [.. provider.Fixture.Sacks.Select(s => new CartonBox(s.ToBox(), s.Confidence))]);
 }
 
 /// <summary>
