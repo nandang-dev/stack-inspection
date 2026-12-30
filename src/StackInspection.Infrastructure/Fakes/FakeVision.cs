@@ -81,6 +81,16 @@ public sealed class FakeImageDecoder(FakeVisionFixtureProvider provider) : IImag
         new FakeVisionImage(provider.Fixture.ImageWidth, provider.Fixture.ImageHeight);
 }
 
+/// <summary>Foto Preview palsu: PNG 1x1, ukuran asli dari fixture.</summary>
+public sealed class FakePreviewPhotoEncoder(FakeVisionFixtureProvider provider) : IPreviewPhotoEncoder
+{
+    public const string DataUri =
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+    public PreviewPhoto Encode(ReadOnlyMemory<byte> data) =>
+        new(DataUri, provider.Fixture.ImageWidth, provider.Fixture.ImageHeight);
+}
+
 /// <summary>Mengembalikan kardus dari fixture (model apa pun).</summary>
 public sealed class FakeCartonDetector(FakeVisionFixtureProvider provider) : ICartonDetector
 {

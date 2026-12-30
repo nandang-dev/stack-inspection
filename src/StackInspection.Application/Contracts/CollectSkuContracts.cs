@@ -221,7 +221,7 @@ public sealed class CollectSkuTimingsDto
     /// <summary>Photo gate: resolusi, fast-reject classifier, cek stempel kamera.</summary>
     public long InspectMs { get; init; }
 
-    /// <summary>Deteksi kardus + filter kotak bersarang, gate hasil deteksi, dan filter lapisan depan.</summary>
+    /// <summary>Deteksi kardus + deteksi karung (lihat <c>SackDetectMs</c>) + filter kotak bersarang, gate hasil deteksi, dan filter lapisan depan.</summary>
     public long DetectMs { get; init; }
 
     /// <summary>

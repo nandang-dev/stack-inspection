@@ -161,7 +161,7 @@ export interface CollectSkuTimingsDto {
   decodeMs: number;
   /** Photo gate: resolusi, fast-reject classifier, cek stempel kamera. */
   inspectMs: number;
-  /** Deteksi kardus + filter kotak bersarang, gate hasil deteksi, filter lapisan depan. */
+  /** Deteksi kardus + deteksi karung (sackDetectMs) + filter kotak bersarang, gate hasil deteksi, filter lapisan depan. */
   detectMs: number;
   /** Deteksi blok karung (0 jika model karung tidak aktif). Sudah termasuk di dalam detectMs. */
   sackDetectMs: number;
@@ -211,6 +211,17 @@ export interface StackPreviewFromResultRequest {
   inputTokens?: number | null;
   /** Opsional, ≥ 0: token output LLM. */
   outputTokens?: number | null;
+}
+
+/**
+ * Form multipart POST /api/v1/stack-inspections/preview-from-result-with-photo (response: HTML lampiran dengan foto
+ * asli di bawah kotak).
+ */
+export interface StackPreviewFromResultWithPhotoRequest extends StackPreviewFromResultRequest {
+  /** Wajib: CollectSkuResponse apa adanya, sebagai JSON string. */
+  collectResult: string;
+  /** Wajib: foto asli; ukuran setelah orientasi EXIF = imageWidth x imageHeight di collectResult. */
+  image: File | Blob;
 }
 
 export interface ViolationDto {
