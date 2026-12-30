@@ -19,12 +19,19 @@ public static class AppearanceInference
     /// <param name="minSimilarity">Kemiripan (cosine) minimal ke kardus acuan.</param>
     /// <param name="minReferences">Jumlah kardus acuan ber-SKU sama yang harus lolos <paramref name="minSimilarity"/> (0 = nonaktif).</param>
     /// <param name="minMargin">Selisih kemiripan minimal antara SKU terbaik dan SKU lain.</param>
+    /// <param name="consistent">
+    /// Syarat per (indeks kardus, SKU tebakan): SKU tidak bertentangan dengan angka yang sudah terbaca di kardus itu
+    /// (tuning case 01: Molto terbaca <c>6871156</c> tidak boleh diberi SKU Sunlight 65590059 walau tampilannya mirip).
+    /// SKU yang gagal tidak ikut diperingkat (juga sebagai pesaing margin); jika tidak ada yang lolos, kardus tidak
+    /// diisi. null = tanpa syarat.
+    /// </param>
     public static IReadOnlyList<SkuReading> Apply(
         IReadOnlyList<SkuReading> readings,
         IReadOnlyList<float[]> embeddings,
         double minSimilarity,
         int minReferences,
-        double minMargin)
+        double minMargin,
+        Func<int, string, bool>? consistent = null)
     {
         ArgumentNullException.ThrowIfNull(readings);
         ArgumentNullException.ThrowIfNull(embeddings);
@@ -52,7 +59,12 @@ public static class AppearanceInference
                 bySku[readings[j].Sku] = (Math.Max(best, similarity), similar + (similarity >= minSimilarity ? 1 : 0));
             }
 
-            KeyValuePair<string, (double Best, int Similar)>[] ranked = [.. bySku.OrderByDescending(s => s.Value.Best)];
+            // SKU yang bertentangan dengan angka kardus itu sendiri tidak ikut bersaing (tuning case 01 #22: Molto
+            // terbaca 5457156 paling mirip tetangga 64924088; tanpa saringan ini kardus dibiarkan kosong, bukan diberi
+            // SKU terbaik yang masih cocok dengan angkanya)
+            KeyValuePair<string, (double Best, int Similar)>[] ranked = [.. bySku
+                .Where(s => consistent is null || consistent(i, s.Key))
+                .OrderByDescending(s => s.Value.Best)];
             if (ranked.Length == 0 || ranked[0].Value.Similar < minReferences)
             {
                 continue;
@@ -61,11 +73,31 @@ public static class AppearanceInference
             double runnerUp = ranked.Length > 1 ? ranked[1].Value.Best : double.NegativeInfinity;
             if (ranked[0].Value.Best - runnerUp >= minMargin)
             {
-                result[i] = readings[i] with { Sku = ranked[0].Key, Status = ReadStatus.InferredByAppearance };
+                // Confidence = kemiripan tampilan ke acuan terbaik (bukan keyakinan OCR)
+                result[i] = readings[i] with { Sku = ranked[0].Key, Confidence = ranked[0].Value.Best, Status = ReadStatus.InferredByAppearance };
             }
         }
 
         return result;
+    }
+
+    /// <summary>Kemiripan tertinggi kardus <paramref name="index"/> ke kardus terbaca ber-SKU <paramref name="sku"/>.</summary>
+    public static double BestSimilarity(
+        IReadOnlyList<SkuReading> readings, IReadOnlyList<float[]> embeddings, int index, string sku)
+    {
+        ArgumentNullException.ThrowIfNull(readings);
+        ArgumentNullException.ThrowIfNull(embeddings);
+        double best = double.NegativeInfinity;
+        for (int j = 0; j < readings.Count; j++)
+        {
+            if (j != index && readings[j].Status is ReadStatus.Matched or ReadStatus.Corrected
+                && string.Equals(readings[j].Sku, sku, StringComparison.Ordinal))
+            {
+                best = Math.Max(best, Dot(embeddings[index], embeddings[j]));
+            }
+        }
+
+        return best;
     }
 
     public static double Dot(float[] a, float[] b)

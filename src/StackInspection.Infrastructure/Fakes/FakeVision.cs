@@ -37,6 +37,9 @@ public sealed class FakeVisionFixture
 
     public IReadOnlyList<FakeCarton> Cartons { get; init; } = [];
 
+    /// <summary>Blok karung (hanya kotak dan confidence yang dipakai).</summary>
+    public IReadOnlyList<FakeCarton> Sacks { get; init; } = [];
+
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
     public static FakeVisionFixture Load(string path)
@@ -85,13 +88,23 @@ public sealed class FakeCartonDetector(FakeVisionFixtureProvider provider) : ICa
         Task.FromResult<IReadOnlyList<CartonBox>>([.. provider.Fixture.Cartons.Select(c => new CartonBox(c.ToBox(), c.Confidence))]);
 }
 
+/// <summary>Mengembalikan blok karung dari fixture jika <c>Vision:SackModel</c> diatur, selain itu kosong.</summary>
+public sealed class FakeSackDetector(FakeVisionFixtureProvider provider, IOptions<VisionOptions> options) : ISackDetector
+{
+    public Task<IReadOnlyList<CartonBox>> DetectAsync(VisionImage image, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<CartonBox>>(string.IsNullOrWhiteSpace(options.Value.SackModel)
+            ? []
+            : [.. provider.Fixture.Sacks.Select(s => new CartonBox(s.ToBox(), s.Confidence))]);
+}
+
 /// <summary>
 /// Mengembalikan teks setiap kardus fixture beserta posisinya: <see cref="FakeCarton.LabelText"/> di pojok
 /// kiri atas (area label), <see cref="FakeCarton.BoxText"/> di bagian bawah kardus.
 /// </summary>
 public sealed class FakeSkuLabelReader(FakeVisionFixtureProvider provider) : ISkuLabelReader
 {
-    public Task<IReadOnlyList<OcrText>> ReadAllAsync(VisionImage image, IReadOnlyList<BoundingBox> regions, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<OcrText>> ReadAllAsync(
+        VisionImage image, IReadOnlyList<BoundingBox> regions, int minAreaWidth, CancellationToken cancellationToken)
     {
         List<OcrText> texts = [];
         foreach (FakeCarton carton in provider.Fixture.Cartons)
@@ -108,8 +121,14 @@ public sealed class FakeSkuLabelReader(FakeVisionFixtureProvider provider) : ISk
             }
         }
 
-        return Task.FromResult<IReadOnlyList<OcrText>>(texts);
+        // seperti OCR asli: hanya teks yang titik tengahnya di dalam area yang diminta
+        return Task.FromResult<IReadOnlyList<OcrText>>([.. texts.Where(t => t.Box is BoundingBox b && regions.Any(r =>
+            b.CenterX >= r.X1 && b.CenterX <= r.X2 && b.CenterY >= r.Y1 && b.CenterY <= r.Y2))]);
     }
+
+    public Task<IReadOnlyList<OcrText>> ReadRotatedAsync(
+        VisionImage image, IReadOnlyList<BoundingBox> regions, int minAreaWidth, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<OcrText>>([]);
 
     private static BoundingBox Part(BoundingBox box, double x1, double y1, double x2, double y2) =>
         new(box.X1 + (box.Width * x1), box.Y1 + (box.Height * y1), box.X1 + (box.Width * x2), box.Y1 + (box.Height * y2));
@@ -134,6 +153,22 @@ public sealed class FakeCartonEmbedder : ICartonEmbedder
 {
     public Task<IReadOnlyList<float[]>> EmbedAsync(VisionImage image, IReadOnlyList<BoundingBox> boxes, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<float[]>>([]);
+}
+
+/// <summary>Label locator palsu: tidak menemukan label, sehingga OCR memakai area label tetap seperti sebelumnya.</summary>
+public sealed class FakeLabelLocator : ILabelLocator
+{
+    public Task<IReadOnlyList<IReadOnlyList<LabelBox>>> LocateAsync(
+        VisionImage image, IReadOnlyList<BoundingBox> cartons, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<IReadOnlyList<LabelBox>>>([.. cartons.Select(_ => (IReadOnlyList<LabelBox>)[])]);
+}
+
+/// <summary>Recognizer palsu: tidak membaca apa pun, sehingga semua kardus dibaca jalur OCR biasa.</summary>
+public sealed class FakeTextLineRecognizer : ITextLineRecognizer
+{
+    public Task<IReadOnlyList<OcrText>> RecognizeAsync(
+        VisionImage image, IReadOnlyList<TextLineRegion> regions, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<OcrText>>([.. regions.Select(r => new OcrText(string.Empty, 0, r.Box))]);
 }
 
 /// <summary>Katalog berisi satu model palsu (dan model default dari konfigurasi).</summary>

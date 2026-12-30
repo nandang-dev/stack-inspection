@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using StackInspection.Api.Contracts;
 using StackInspection.Application.Contracts;
 using StackInspection.Application.Exceptions;
 using StackInspection.Domain;
@@ -9,6 +10,78 @@ namespace StackInspection.Api.Swagger;
 internal static class ExampleData
 {
     public static readonly Guid InspectionId = Guid.Parse("3f6c1c1e-8a0b-4d1f-9b7e-2a4b5c6d7e8f");
+
+    /// <summary>id kardus jalur contoh Collect SKU, bawah → atas.</summary>
+    public static readonly int[] CollectPathIds = [42, 35, 28, 21, 14, 7, 0];
+
+    /// <summary>id kardus jalur contoh Analyze, bawah → atas.</summary>
+    public static readonly int[] AnalyzePathIds = [42, 36, 30, 24, 18, 12, 6, 0];
+
+    /// <summary>
+    /// Response Collect SKU kecil yang lengkap dan konsisten (lolos validasi Preview dari hasil): grid 3 x 2,
+    /// dua tumpukan, kardus id 0 lebar menjembatani keduanya.
+    /// </summary>
+    public static CollectSkuResponse CompleteCollect()
+    {
+        // (id, row, kolom pertama, jumlah kolom, level, restsOn, sku, status)
+        (int Id, int Row, int Column, int Span, int Level, int[] RestsOn, string Sku, ReadStatus Status)[] cartons =
+        [
+            (0, 0, 0, 2, 2, [1, 2], "68582213", ReadStatus.Matched),
+            (1, 1, 0, 1, 1, [3], "68410975", ReadStatus.Matched),
+            (2, 1, 1, 1, 1, [4], "68410975", ReadStatus.Corrected),
+            (3, 2, 0, 1, 0, [], "68140913", ReadStatus.Matched),
+            (4, 2, 1, 1, 0, [], SkuCodes.LabelNotVisible, ReadStatus.LabelNotVisible),
+        ];
+        Dictionary<int, CellDto> topLeft = [];
+        List<CellDto> cells = [];
+        foreach ((int id, int row, int column, int span, int level, int[] restsOn, string sku, ReadStatus status) in cartons)
+        {
+            for (int c = column; c < column + span; c++)
+            {
+                CellDto cell = new()
+                {
+                    Id = id, Row = row, Column = c, Level = level, RestsOn = restsOn, Sku = sku,
+                    OcrText = status == ReadStatus.LabelNotVisible ? null : status == ReadStatus.Corrected ? "6841097" : sku,
+                    OcrConfidence = status == ReadStatus.LabelNotVisible ? 0 : 0.95,
+                    DetectionConfidence = 0.93,
+                    ReadStatus = status,
+                    BoundingBox = new BoundingBoxDto
+                    {
+                        X1 = 160 + (column * 270), Y1 = 1218 + (row * 186), X2 = 160 + ((column + span) * 270), Y2 = 1404 + (row * 186),
+                    },
+                };
+                cells.Add(cell);
+                topLeft.TryAdd(id, cell);
+            }
+        }
+
+        return new CollectSkuResponse
+        {
+            InspectionId = InspectionId,
+            Model = "carton-v1",
+            ImageWidth = 1920,
+            ImageHeight = 3413,
+            RowCount = 3,
+            ColumnCount = 2,
+            ExcludedBackLayerCount = 0,
+            Cells = cells,
+            Stacks =
+            [
+                new StackDto { Path = 0, Column = 0, Height = 3, Cartons = [topLeft[3], topLeft[1], topLeft[0]] },
+                new StackDto { Path = 1, Column = 1, Height = 3, Cartons = [topLeft[4], topLeft[2], topLeft[0]] },
+            ],
+            DistinctSkus =
+            [
+                new DistinctSkuDto { Sku = "68410975", Count = 2 },
+                new DistinctSkuDto { Sku = "68140913", Count = 1 },
+                new DistinctSkuDto { Sku = "68582213", Count = 1 },
+                new DistinctSkuDto { Sku = SkuCodes.LabelNotVisible, Count = 1 },
+            ],
+            Warnings = [CollectWarnings.LabelNotVisiblePresent, CollectWarnings.IrregularGrid],
+            ProcessingTimeMs = 0,
+            Timings = new CollectSkuTimingsDto(),
+        };
+    }
 
     public static CollectSkuResponse Collect() => new()
     {
@@ -54,8 +127,26 @@ internal static class ExampleData
                 Path = 0,
                 Column = 0,
                 Height = 7,
-                CartonIdsBottomToTop = [42, 35, 28, 21, 14, 7, 0],
-                SkusBottomToTop = ["68140913", "68140913", "68140913", "68140913", "68140913", "68140913", "68140913"],
+                Cartons =
+                [
+                    .. CollectPathIds.Select((id, level) => new CellDto
+                    {
+                        Id = id,
+                        Row = CollectPathIds.Length - 1 - level,
+                        Column = 0,
+                        Level = level,
+                        RestsOn = level == 0 ? [] : [CollectPathIds[level - 1]],
+                        Sku = "68140913",
+                        OcrText = "68140913",
+                        OcrConfidence = 0.98,
+                        DetectionConfidence = 0.94,
+                        ReadStatus = ReadStatus.Matched,
+                        BoundingBox = new BoundingBoxDto
+                        {
+                            X1 = 160, Y1 = 1776 - ((level + 1) * 186), X2 = 430, Y2 = 1776 - (level * 186),
+                        },
+                    }),
+                ],
             },
         ],
         DistinctSkus =
@@ -72,7 +163,8 @@ internal static class ExampleData
             DecodeMs = 180,
             InspectMs = 45,
             DetectMs = 610,
-            OcrMs = 2190,
+            LabelLocateMs = 240,
+            OcrMs = 1950,
             SkuResolveMs = 92,
             BuildMs = 3,
         },
@@ -118,6 +210,12 @@ internal sealed class AnalyzeStackRequestExample : IExamplesProvider<AnalyzeStac
     };
 }
 
+/// <summary>Contoh body Preview dari hasil: response Collect SKU lengkap dan konsisten (atau output LLM berskema sama).</summary>
+internal sealed class PreviewFromResultBodyExample : IExamplesProvider<CollectSkuResponse>
+{
+    public CollectSkuResponse GetExamples() => ExampleData.CompleteCollect();
+}
+
 /// <summary>Contoh response 200 Analyze (fixture referensi brief).</summary>
 internal sealed class AnalyzeStackResponseExample : IExamplesProvider<AnalyzeStackResponse>
 {
@@ -144,7 +242,37 @@ internal sealed class AnalyzeStackResponseExample : IExamplesProvider<AnalyzeSta
         [
             new SkuSummaryDto { Sku = "68140913", Name = "SariWangi Teh Asli 48 x TB30 x 1.85g", Class = "A", Count = 21, ViolationCount = 1 },
         ],
-        Stacks = [new StackSummaryDto { Path = 0, Column = 0, Height = 8, CartonIdsBottomToTop = [42, 36, 30, 24, 18, 12, 6, 0], ViolationCount = 1 }],
+        Stacks =
+        [
+            new StackSummaryDto
+            {
+                Path = 0,
+                Column = 0,
+                Height = 8,
+                Cartons =
+                [
+                    .. ExampleData.AnalyzePathIds.Select((id, level) => new StackSummaryCartonDto
+                    {
+                        Id = id,
+                        Row = ExampleData.AnalyzePathIds.Length - 1 - level,
+                        Column = 0,
+                        Level = level,
+                        RestsOn = level == 0 ? [] : [ExampleData.AnalyzePathIds[level - 1]],
+                        Sku = "68140913",
+                        OcrText = "68140913",
+                        OcrConfidence = 0.98,
+                        DetectionConfidence = 0.94,
+                        ReadStatus = ReadStatus.Matched,
+                        BoundingBox = new BoundingBoxDto
+                        {
+                            X1 = 160, Y1 = 1776 - ((level + 1) * 186), X2 = 430, Y2 = 1776 - (level * 186),
+                        },
+                        Violations = level == 7 ? [ViolationCodes.MaxStackExceeded] : [],
+                    }),
+                ],
+                ViolationCount = 1,
+            },
+        ],
     };
 }
 

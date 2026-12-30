@@ -304,3 +304,38 @@ public class ContainmentFilterTests
         Assert.Equal(2, ContainmentFilter.Apply([a, new CartonBox(new BoundingBox(10, 10, 20, 20), 0.5)], 0).Count);
     }
 }
+
+public class SackOverlapFilterTests
+{
+    private static CartonBox Box(double x1, double y1, double x2, double y2) => new(new BoundingBox(x1, y1, x2, y2), 0.9);
+
+    [Fact]
+    public void CartonInsideSack_IsDropped_NeighbourKept()
+    {
+        CartonBox sack = Box(0, 0, 1000, 600);
+        CartonBox inside = Box(100, 100, 400, 400);   // 100% di dalam blok karung = deteksi kardus palsu
+        CartonBox partly = Box(900, 0, 1300, 300);    // 25% di dalam: kardus di sebelah karung
+        CartonBox below = Box(0, 610, 400, 900);
+
+        IReadOnlyList<CartonBox> kept = SackOverlapFilter.Apply([inside, partly, below], [sack], 0.7);
+
+        Assert.Equal([partly, below], kept);
+    }
+
+    [Fact]
+    public void NoSacksOrDisabled_KeepsAllCartons()
+    {
+        CartonBox carton = Box(100, 100, 400, 400);
+        CartonBox sack = Box(0, 0, 1000, 600);
+
+        Assert.Equal([carton], SackOverlapFilter.Apply([carton], [], 0.7));
+        Assert.Equal([carton], SackOverlapFilter.Apply([carton], [sack], 0));
+    }
+
+    [Fact]
+    public void InsideRatio_IsShareOfInnerArea()
+    {
+        Assert.Equal(0.25, SackOverlapFilter.InsideRatio(new BoundingBox(0, 0, 100, 100), new BoundingBox(50, 50, 200, 200)), 6);
+        Assert.Equal(0, SackOverlapFilter.InsideRatio(new BoundingBox(0, 0, 10, 10), new BoundingBox(20, 20, 30, 30)));
+    }
+}
