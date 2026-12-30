@@ -50,3 +50,45 @@ public sealed class PhotoNotInspectableException : Exception
 
     public string Reason { get; }
 }
+
+/// <summary>Kode error antrean inspeksi.</summary>
+public static class QueueErrorCodes
+{
+    /// <summary><c>Queue:Enabled</c> = false.</summary>
+    public const string Disabled = "QUEUE_DISABLED";
+
+    /// <summary>Antrean penuh atau disk hampir habis.</summary>
+    public const string Full = "QUEUE_FULL";
+
+    /// <summary>Database antrean tidak bisa dihubungi.</summary>
+    public const string Unavailable = "QUEUE_UNAVAILABLE";
+
+    public const string JobNotFound = "JOB_NOT_FOUND";
+
+    /// <summary>Error job: foto hilang dari penyimpanan sebelum diproses.</summary>
+    public const string PhotoMissing = "JOB_PHOTO_MISSING";
+
+    /// <summary>Error job: gagal karena kesalahan server setelah semua percobaan.</summary>
+    public const string ProcessingFailed = "JOB_PROCESSING_FAILED";
+}
+
+/// <summary>Antrean tidak bisa menerima/melayani request (HTTP 503).</summary>
+public sealed class QueueUnavailableException : Exception
+{
+    public QueueUnavailableException(string code, string detail)
+        : base(detail)
+    {
+        Code = code;
+    }
+
+    public string Code { get; }
+}
+
+/// <summary>Job tidak ada (HTTP 404).</summary>
+public sealed class InspectionJobNotFoundException : Exception
+{
+    public InspectionJobNotFoundException(Guid jobId)
+        : base($"Job {jobId} tidak ditemukan atau sudah dihapus karena melewati masa simpan.")
+    {
+    }
+}

@@ -5,6 +5,7 @@ using Microsoft.OpenApi.Models;
 using StackInspection.Api.Errors;
 using StackInspection.Api.Security;
 using StackInspection.Api.Swagger;
+using StackInspection.Api.Workers;
 using StackInspection.Application;
 using StackInspection.Application.Configuration;
 using StackInspection.Application.Contracts;
@@ -45,7 +46,9 @@ builder.Services.AddProblemDetails();
 // Didaftarkan setelah writer bawaan (MVC + AddProblemDetails): dipakai hanya jika Accept tidak menerima JSON (mis. Preview).
 builder.Services.AddSingleton<IProblemDetailsWriter, JsonFallbackProblemDetailsWriter>();
 builder.Services.AddExceptionHandler<ProblemDetailsExceptionHandler>();
-builder.Services.AddInspectionConcurrency(builder.Configuration);
+builder.Services.AddInspectionConcurrency();
+builder.Services.AddHostedService<InspectionJobWorker>();
+builder.Services.AddHostedService<InspectionJobCleaner>();
 builder.Services.Configure<ApiKeyOptions>(options =>
 {
     builder.Configuration.GetSection(ApiKeyOptions.SectionName).Bind(options);

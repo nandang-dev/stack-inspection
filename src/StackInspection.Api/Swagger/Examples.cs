@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using StackInspection.Api.Contracts;
 using StackInspection.Application.Contracts;
 using StackInspection.Application.Exceptions;
+using StackInspection.Application.Jobs;
 using StackInspection.Domain;
 using Swashbuckle.AspNetCore.Filters;
 
@@ -10,6 +11,14 @@ namespace StackInspection.Api.Swagger;
 internal static class ExampleData
 {
     public static readonly Guid InspectionId = Guid.Parse("3f6c1c1e-8a0b-4d1f-9b7e-2a4b5c6d7e8f");
+
+    public static readonly Guid JobId = Guid.Parse("7b1e4a52-6c0d-4e55-9a3f-0d2c8f1b6e90");
+
+    public static readonly DateTimeOffset JobCreatedAt = new(2026, 12, 30, 5, 0, 0, TimeSpan.Zero);
+
+    public static InspectionJobErrorDto JobError() => InputErrorDescriber.Describe(new PhotoNotInspectableException(
+        PhotoRejectReasons.ResolutionTooLow,
+        "Resolusi foto 1600x1200 (1.92 MP) di bawah minimum (sisi terpanjang 2048 px dan 2 MP)."))!;
 
     /// <summary>id kardus jalur contoh Collect SKU, bawah → atas.</summary>
     public static readonly int[] CollectPathIds = [42, 35, 28, 21, 14, 7, 0];
@@ -193,6 +202,56 @@ internal sealed class PhotoNotInspectableExample : IExamplesProvider<ProblemDeta
         problem.Extensions["reason"] = PhotoRejectReasons.ResolutionTooLow;
         return problem;
     }
+}
+
+/// <summary>Contoh response 202 job diterima.</summary>
+internal sealed class InspectionJobAcceptedExample : IExamplesProvider<InspectionJobResponse>
+{
+    public InspectionJobResponse GetExamples() => new()
+    {
+        JobId = ExampleData.JobId,
+        Status = InspectionJobStatus.Queued,
+        Position = 3,
+        EstimatedWaitSeconds = 46,
+        CreatedAt = ExampleData.JobCreatedAt,
+    };
+}
+
+/// <summary>Contoh response 200 status satu job (sukses, gagal, dan antre).</summary>
+internal sealed class InspectionJobExamples : IMultipleExamplesProvider<InspectionJobResponse>
+{
+    public IEnumerable<SwaggerExample<InspectionJobResponse>> GetExamples()
+    {
+        yield return SwaggerExample.Create("succeeded", "Selesai", Finished(InspectionJobStatus.Succeeded, ExampleData.Collect(), null));
+        yield return SwaggerExample.Create("failed", "Foto tidak layak", Finished(InspectionJobStatus.Failed, null, ExampleData.JobError()));
+        yield return SwaggerExample.Create("queued", "Masih antre", new InspectionJobAcceptedExample().GetExamples());
+    }
+
+    private static InspectionJobResponse Finished(string status, CollectSkuResponse? result, InspectionJobErrorDto? error) => new()
+    {
+        JobId = ExampleData.JobId,
+        Status = status,
+        Attempt = 1,
+        CreatedAt = ExampleData.JobCreatedAt,
+        StartedAt = ExampleData.JobCreatedAt.AddSeconds(34),
+        FinishedAt = ExampleData.JobCreatedAt.AddSeconds(46),
+        Result = result,
+        Error = error,
+    };
+}
+
+/// <summary>Contoh response 200 status banyak job (tanpa <c>result</c>).</summary>
+internal sealed class InspectionJobListExample : IExamplesProvider<IReadOnlyList<InspectionJobResponse>>
+{
+    public IReadOnlyList<InspectionJobResponse> GetExamples() =>
+    [
+        new()
+        {
+            JobId = ExampleData.InspectionId, Status = InspectionJobStatus.Processing, Attempt = 1,
+            CreatedAt = ExampleData.JobCreatedAt.AddSeconds(-20), StartedAt = ExampleData.JobCreatedAt.AddSeconds(-5),
+        },
+        new InspectionJobAcceptedExample().GetExamples(),
+    ];
 }
 
 /// <summary>Contoh request Analyze.</summary>

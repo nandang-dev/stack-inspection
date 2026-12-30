@@ -15,6 +15,9 @@
     <ProjectReference Include="..\..\src\StackInspection.Api\StackInspection.Api.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\Shared\InMemoryInspectionQueue.cs" Link="Shared\InMemoryInspectionQueue.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
 </Project>

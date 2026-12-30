@@ -92,7 +92,7 @@ public sealed partial class CollectSkuHandler
         ArgumentNullException.ThrowIfNull(command);
         using IProcessingLogCapture capture = _processingLog.Begin();
         Stopwatch stopwatch = Stopwatch.StartNew();
-        ValidateUpload(command.Image);
+        UploadValidator.Validate(command.Image, _upload);
         string[] candidates = NormalizeCandidates(command.CandidateSkus);
         DetectionModel model = _models.Resolve(command.Model);
 
@@ -474,25 +474,7 @@ public sealed partial class CollectSkuHandler
         };
     }
 
-    private void ValidateUpload(ReadOnlyMemory<byte> image)
-    {
-        if (image.IsEmpty)
-        {
-            throw new RequestValidationException("image", "File gambar kosong.");
-        }
-
-        if (image.Length > _upload.MaxFileSizeBytes)
-        {
-            throw new RequestValidationException("image", $"Ukuran file melebihi batas {_upload.MaxFileSizeMb} MB.");
-        }
-
-        if (ImageFormatDetector.Detect(image.Span) == ImageFormat.Unsupported)
-        {
-            throw new RequestValidationException("image", "Format gambar tidak didukung. Gunakan JPG atau PNG.");
-        }
-    }
-
-    private static string[] NormalizeCandidates(IReadOnlyList<string?> candidates) =>
+    internal static string[] NormalizeCandidates(IReadOnlyList<string?> candidates) =>
         [.. candidates
             // field form candidateSkus yang dikirim kosong di-bind menjadi elemen null
             .OfType<string>()

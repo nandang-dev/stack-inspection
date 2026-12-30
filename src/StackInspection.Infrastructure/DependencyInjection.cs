@@ -2,9 +2,11 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Npgsql;
 using StackInspection.Application.Abstractions;
 using StackInspection.Application.Configuration;
 using StackInspection.Infrastructure.Fakes;
+using StackInspection.Infrastructure.Jobs;
 using StackInspection.Infrastructure.Logging;
 using StackInspection.Infrastructure.Vision;
 
@@ -19,7 +21,13 @@ public static class DependencyInjection
     /// </summary>
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
-        _ = configuration;
+        // antrean: koneksi dibuat saat pertama kali dipakai, jadi database tidak dibutuhkan jika Queue:Enabled = false
+        services.AddSingleton(sp => NpgsqlDataSource.Create(
+            sp.GetRequiredService<IConfiguration>().GetConnectionString(QueueOptions.ConnectionStringName)
+            ?? throw new InvalidOperationException($"ConnectionStrings:{QueueOptions.ConnectionStringName} belum diisi.")));
+        services.AddSingleton(sp => new Lazy<NpgsqlDataSource>(sp.GetRequiredService<NpgsqlDataSource>));
+        services.AddSingleton<IInspectionJobRepository, PostgresInspectionJobRepository>();
+        services.AddSingleton<IJobPhotoStore, FileSystemJobPhotoStore>();
 
         // log per request ikut dikirim di response Collect SKU dan preview (lihat ProcessingLogCollector)
         services.AddSingleton<ProcessingLogCollector>();

@@ -1,9 +1,11 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using StackInspection.Application.Abstractions;
 using StackInspection.Application.Analyze;
 using StackInspection.Application.CollectSku;
 using StackInspection.Application.Configuration;
 using StackInspection.Application.Inspectability;
+using StackInspection.Application.Jobs;
 using StackInspection.Application.Models;
 using StackInspection.Domain;
 
@@ -24,6 +26,13 @@ public static class DependencyInjection
         services.AddOptions<PreviewOptions>().Bind(configuration.GetSection(PreviewOptions.SectionName))
             .ValidateDataAnnotations().ValidateOnStart();
 
+        services.AddOptions<QueueOptions>().Bind(configuration.GetSection(QueueOptions.SectionName))
+            .ValidateDataAnnotations()
+            .Validate<IConfiguration>(
+                (queue, config) => !queue.Enabled || !string.IsNullOrWhiteSpace(config.GetConnectionString(QueueOptions.ConnectionStringName)),
+                $"Queue:Enabled = true membutuhkan ConnectionStrings:{QueueOptions.ConnectionStringName}.")
+            .ValidateOnStart();
+
         services.AddSingleton(StackScoringService.CreateDefault());
         services.AddSingleton<IPhotoInspectabilityCheck, ResolutionCheck>();
         services.AddSingleton<IPhotoInspectabilityCheck, InspectabilityClassifierCheck>();
@@ -32,6 +41,11 @@ public static class DependencyInjection
         services.AddScoped<CollectSkuHandler>();
         services.AddScoped<AnalyzeStackHandler>();
         services.AddScoped<ListModelsHandler>();
+        services.AddSingleton<IInspectionGate, InspectionGate>();
+        services.AddScoped<SubmitInspectionJobHandler>();
+        services.AddScoped<GetInspectionJobHandler>();
+        services.AddScoped<ProcessInspectionJobHandler>();
+        services.AddScoped<CleanInspectionJobsHandler>();
         return services;
     }
 }

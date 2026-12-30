@@ -326,3 +326,44 @@ export interface ValidationProblem {
   status: 400;
   errors: Record<string, string[]>;
 }
+
+export type InspectionJobStatus = 'queued' | 'processing' | 'succeeded' | 'failed';
+
+/** Penyebab job gagal, setara dengan body error collect-sku. */
+export interface InspectionJobErrorDto {
+  /** Kode HTTP yang setara di collect-sku: 400, 422, atau 500. */
+  status: number;
+  /** PHOTO_NOT_INSPECTABLE = ambil ulang foto; JOB_* = kesalahan server, kirim ulang foto; null untuk 400. */
+  code: 'PHOTO_NOT_INSPECTABLE' | 'JOB_PHOTO_MISSING' | 'JOB_PROCESSING_FAILED' | null;
+  reason: PhotoRejectReason | null;
+  title: string;
+  detail: string | null;
+  /** Pesan per field, hanya untuk 400. */
+  errors: Record<string, string[]> | null;
+}
+
+/** Response POST /jobs (202), GET /jobs/{jobId}, dan setiap elemen GET /jobs?ids=. Waktu dalam ISO 8601 UTC. */
+export interface InspectionJobResponse {
+  jobId: string;
+  status: InspectionJobStatus;
+  /** Jumlah job di depan, termasuk yang sedang diproses. Hanya saat 'queued'. */
+  position: number | null;
+  /** Perkiraan detik sampai job ini selesai. Hanya saat 'queued'. */
+  estimatedWaitSeconds: number | null;
+  attempt: number;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  /** Hanya saat 'succeeded'; selalu null di GET /jobs?ids=. */
+  result: CollectSkuResponse | null;
+  /** Hanya saat 'failed'. */
+  error: InspectionJobErrorDto | null;
+}
+
+/** Body error 404 / 503 endpoint job. */
+export interface InspectionJobProblem {
+  title: string;
+  status: 404 | 503;
+  detail: string;
+  code: 'JOB_NOT_FOUND' | 'QUEUE_DISABLED' | 'QUEUE_FULL' | 'QUEUE_UNAVAILABLE';
+}

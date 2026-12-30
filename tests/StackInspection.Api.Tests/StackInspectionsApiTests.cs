@@ -619,7 +619,7 @@ public sealed class StackInspectionsApiTests : IClassFixture<StackInspectionsApi
     }
 
     /// <summary>Detector yang menahan proses sampai dilepas, untuk mensimulasikan inspection yang sedang berjalan.</summary>
-    private sealed class BlockingDetector(ICartonDetector inner, TaskCompletionSource started, TaskCompletionSource release) : ICartonDetector
+    internal sealed class BlockingDetector(ICartonDetector inner, TaskCompletionSource started, TaskCompletionSource release) : ICartonDetector
     {
         public async Task<IReadOnlyList<CartonBox>> DetectAsync(VisionImage image, DetectionModel model, CancellationToken cancellationToken)
         {

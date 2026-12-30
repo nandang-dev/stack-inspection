@@ -381,3 +381,43 @@ public sealed class UploadOptions
 
     public long MaxFileSizeBytes => MaxFileSizeMb * 1024L * 1024L;
 }
+
+/// <summary>Antrean inspeksi foto (section <c>Queue</c>). Semua nilai bisa diatur lewat environment, mis. <c>Queue__MaxQueuedJobs</c>.</summary>
+public sealed class QueueOptions
+{
+    public const string SectionName = "Queue";
+
+    /// <summary>Nama connection string PostgreSQL (<c>ConnectionStrings:StackInspection</c>), wajib jika <see cref="Enabled"/>.</summary>
+    public const string ConnectionStringName = "StackInspection";
+
+    /// <summary>false (default) = endpoint job menjawab 503 <c>QUEUE_DISABLED</c>, worker tidak berjalan, database tidak dibutuhkan.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>Folder foto yang menunggu diproses (absolut, atau relatif terhadap folder aplikasi).</summary>
+    [Required]
+    public string StoragePath { get; set; } = "jobs";
+
+    /// <summary>Jumlah job <c>queued</c> maksimal; selebihnya ditolak 503 <c>QUEUE_FULL</c>.</summary>
+    [Range(1, 10000)]
+    public int MaxQueuedJobs { get; set; } = 50;
+
+    /// <summary>Jumlah percobaan maksimal jika terjadi error tak terduga (foto yang ditolak tidak diulang).</summary>
+    [Range(1, 10)]
+    public int MaxAttempts { get; set; } = 2;
+
+    /// <summary>Job <c>processing</c> yang lebih tua dari ini dianggap macet (container mati di tengah proses).</summary>
+    [Range(1, 1440)]
+    public int StuckAfterMinutes { get; set; } = 5;
+
+    /// <summary>Lama job selesai (beserta hasilnya) disimpan.</summary>
+    [Range(1, 365)]
+    public int ResultRetentionDays { get; set; } = 3;
+
+    /// <summary>Sisa disk minimal untuk menerima foto baru. 0 = tidak dicek.</summary>
+    [Range(0, 1048576)]
+    public int MinFreeDiskMb { get; set; } = 2048;
+
+    /// <summary>Perkiraan durasi satu job selama belum ada job yang sukses.</summary>
+    [Range(1, 3600)]
+    public int DefaultJobSeconds { get; set; } = 12;
+}

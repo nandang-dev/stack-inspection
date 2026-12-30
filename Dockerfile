@@ -20,15 +20,17 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app .
-RUN mkdir -p /app/models && chown app:app /app/models
+RUN mkdir -p /app/models /app/jobs && chown app:app /app/models /app/jobs
 # MALLOC_ARENA_MAX: glibc membuat arena malloc per thread native (oneDNN/ONNX) → RSS membengkak tanpa batas ini.
 ENV ASPNETCORE_URLS=http://+:8080 \
     ASPNETCORE_ENVIRONMENT=Production \
     DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     MALLOC_ARENA_MAX=2 \
-    Vision__ModelsDirectory=/app/models
+    Vision__ModelsDirectory=/app/models \
+    Queue__StoragePath=/app/jobs
 EXPOSE 8080
 VOLUME /app/models
+VOLUME /app/jobs
 USER app
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s CMD curl -fs http://localhost:8080/health || exit 1
 ENTRYPOINT ["dotnet", "StackInspection.Api.dll"]

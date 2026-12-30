@@ -15,6 +15,9 @@
     <ProjectReference Include="..\..\src\StackInspection.Infrastructure\StackInspection.Infrastructure.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="..\..\database\scripts\*.sql" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
 </Project>

@@ -130,6 +130,43 @@ tidak di-commit) cukup untuk development. Vision asli diuji di Linux (Docker) da
 | `Upload:MaxFileSizeMb` | 10 | Batas upload |
 | `Cors:AllowedOrigins` | `["*"]` | Origin yang boleh akses API. `"*"` = semua origin; untuk production isi daftar origin frontend, mis. `["https://planogram.example.com"]` |
 
+| `Queue:Enabled` | `false` | Antrean job (lihat bagian Antrean). `true` membutuhkan `ConnectionStrings:StackInspection` dan tabel `inspection_job` |
+| `Queue:MaxQueuedJobs` | 50 | Jumlah job antre maksimal, selebihnya 503 `QUEUE_FULL`. Env: `Queue__MaxQueuedJobs` |
+| `Queue:ResultRetentionDays` | 3 | Lama job selesai dan hasilnya disimpan. Env: `Queue__ResultRetentionDays` |
+| `Queue:MaxAttempts` / `StuckAfterMinutes` | 2 / 5 | Percobaan maksimal untuk error tak terduga; job `processing` lebih lama dari ini dianggap macet dan dipulihkan |
+| `Queue:StoragePath` / `MinFreeDiskMb` | `jobs` (Docker: `/app/jobs`) / 2048 | Folder foto yang menunggu; upload ditolak `QUEUE_FULL` jika sisa disk di bawah batas (0 = tidak dicek) |
+| `Queue:DefaultJobSeconds` | 12 | Perkiraan durasi per foto sebelum ada job sukses (setelah itu rata-rata 20 job terakhir) |
+
+## Antrean (job)
+
+Untuk foto yang datang bersamaan. `collect-sku` memproses satu foto pada satu waktu dan menolak sisanya (429);
+endpoint job menerima semuanya dan memprosesnya berurutan.
+
+| Endpoint | Fungsi |
+|---|---|
+| `POST /api/v1/stack-inspections/jobs` | Input sama dengan `collect-sku` → 202 + `jobId` |
+| `GET /api/v1/stack-inspections/jobs/{jobId}` | Status; `result` (= response `collect-sku`) atau `error` |
+| `GET /api/v1/stack-inspections/jobs?ids=a,b` | Status maksimal 50 job, tanpa `result` |
+
+Klien: simpan `jobId`, lalu polling setiap 3–5 detik sampai `succeeded` atau `failed`. `error.code`
+`PHOTO_NOT_INSPECTABLE` = minta foto ulang; `JOB_PROCESSING_FAILED` / `JOB_PHOTO_MISSING` = kirim ulang foto yang sama.
+Untuk 503 `QUEUE_FULL`, ulangi setelah `Retry-After`.
+
+Worker dan `collect-sku`/`preview` berbagi batas `Vision:MaxConcurrentInspections`, jadi selama antrean bekerja kedua
+endpoint itu menjawab 429. Foto dihapus begitu job selesai (foto milik job macet yang gagal: paling lambat ±1 jam).
+
+Mengaktifkan (`docker-compose.yml` berisi API + PostgreSQL, database tidak dibuka ke luar):
+
+1. Isi environment dari `.env.example`, deploy dengan `Queue__Enabled=false`, isi volume `models`.
+2. Buat tabel, sekali saja: `docker exec -i <container-db> sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < database/scripts/001-create-inspection-job.sql`
+3. Ubah `Queue__Enabled=true`, lalu deploy ulang.
+
+Backup: `docker exec <container-db> sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > backup.sql`. Jangan menjalankan
+`docker compose down -v`: perintah itu menghapus database dan folder model.
+
+Test repository memakai PostgreSQL asli dan dilewati jika `TEST_STACK_INSPECTION_DB` (connection string database kosong
+khusus test) tidak diatur.
+
 ## Folder model
 
 File model **tidak di-commit** dan **tidak ikut di image** (sesuai brief). Lokasinya dari `Vision:ModelsDirectory`:

@@ -1,0 +1,49 @@
+# Stack Inspection API + PostgreSQL untuk antrean (Coolify: build pack "Docker Compose").
+# Ukuran untuk server 2 CPU / 4 GB. Nilai rahasia diisi di environment Coolify, lihat .env.example.
+services:
+  api:
+    build: .
+    restart: unless-stopped
+    # tidak bergantung pada db: collect-sku tetap harus jalan walaupun database antrean mati
+    environment:
+      AUTH_APIKeys: ${AUTH_APIKeys:?isi API key, pisahkan dengan koma}
+      ConnectionStrings__StackInspection: Host=db;Database=stack_inspection;Username=${POSTGRES_USER:?wajib diisi};Password=${POSTGRES_PASSWORD:?wajib diisi}
+      Vision__Threads: ${Vision__Threads:-2}
+      Vision__MaxConcurrentInspections: ${Vision__MaxConcurrentInspections:-1}
+      Vision__SackModel: ${Vision__SackModel:-}
+      Queue__Enabled: ${Queue__Enabled:-false}
+      Queue__MaxQueuedJobs: ${Queue__MaxQueuedJobs:-50}
+      Queue__ResultRetentionDays: ${Queue__ResultRetentionDays:-3}
+      Queue__MaxAttempts: ${Queue__MaxAttempts:-2}
+      Queue__StuckAfterMinutes: ${Queue__StuckAfterMinutes:-5}
+      Queue__MinFreeDiskMb: ${Queue__MinFreeDiskMb:-2048}
+      Queue__DefaultJobSeconds: ${Queue__DefaultJobSeconds:-12}
+    expose:
+      - "8080"
+    volumes:
+      - models:/app/models
+      - jobs:/app/jobs
+    mem_limit: 2g
+    # beri waktu worker mengembalikan job yang sedang diproses ke antrean
+    stop_grace_period: 40s
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: stack_inspection
+      POSTGRES_USER: ${POSTGRES_USER:?wajib diisi}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?wajib diisi}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  models:
+  jobs:
+  db-data:
